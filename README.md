@@ -85,6 +85,11 @@ dashboard UI are built and tested end to end:
   call that inspects the account being analyzed. See
   [`docs/infrastructure.md`](docs/infrastructure.md) and
   [`docs/target-account-role.md`](docs/target-account-role.md).
+- **Authentication** — self-hosted and single-tenant: each owner deploys
+  Weaklink into their own AWS account. Every route except `GET /health`
+  requires auth, chosen at deploy time with `AuthMode`: `COGNITO` (default,
+  dashboard sign-in for an admin-created user) or `AWS_IAM` (SigV4, for
+  CLI/CI). See [`docs/authentication.md`](docs/authentication.md).
 
 The one piece still not implemented is the separate deterministic
 `RecommendationService` (superseded in practice by the AI layer's
@@ -106,6 +111,7 @@ weaklink/
 │   ├── analysis-orchestration.md analysis workflow orchestrator reference
 │   ├── persistence.md            DynamoDB persistence / key design reference
 │   ├── infrastructure.md         AWS SAM stack / IAM design reference
+│   ├── authentication.md         AuthMode (Cognito / IAM) and dashboard sign-in
 │   ├── target-account-role.md    read-only analyzer IAM role reference
 │   ├── observability.md          structured logs & CloudWatch metrics reference
 │   ├── demo-mode.md              demo mode (no AWS account needed) reference

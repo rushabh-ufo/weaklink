@@ -38,10 +38,21 @@ Key SAM parameters (`backend/template.yaml`):
   via `samconfig.toml`'s named config environments.
 - `AllowedOrigin` — CORS allowed origin for the frontend, e.g. the S3/CloudFront
   URL of the deployed frontend. Configurable per environment; never hard-coded.
+- `AuthMode` — `COGNITO` (default, dashboard sign-in) or `AWS_IAM` (SigV4,
+  CLI/CI only). Every route except `GET /health` requires auth. See
+  [`authentication.md`](authentication.md).
+- `AdminEmail` — required for `COGNITO`: the dashboard user the stack
+  creates. Cognito emails it a temporary password. The deploy fails early
+  without it. `samconfig.toml` doesn't set it, so pass it yourself:
+  `sam deploy --config-env dev --parameter-overrides Stage=dev AllowedOrigin=… AdminEmail=you@example.com`
+  (`--parameter-overrides` replaces the config file's overrides, so repeat
+  them all).
 - `LogRetentionInDays` — CloudWatch Logs retention for all function log groups.
 
 The stack's `ApiUrl` output is the value the frontend's `VITE_API_BASE_URL`
-should point at for that environment.
+should point at for that environment. With `AuthMode=COGNITO`, the
+`CognitoDomain` and `CognitoClientId` outputs become `VITE_COGNITO_DOMAIN`
+and `VITE_COGNITO_CLIENT_ID`, with `VITE_AUTH_MODE=cognito`.
 
 Deploying requires `CAPABILITY_NAMED_IAM` (already set in `samconfig.toml`):
 the stack creates two explicitly-named IAM roles for `RunAnalysisWorkerFunction`
@@ -62,7 +73,7 @@ S3 deployment
 ```bash
 cd frontend
 npm install
-cp .env.example .env   # set VITE_API_BASE_URL to the target environment's ApiUrl
+cp .env.example .env   # set VITE_API_BASE_URL and the VITE_AUTH_MODE / VITE_COGNITO_* values from the stack outputs
 npm run build
 ```
 

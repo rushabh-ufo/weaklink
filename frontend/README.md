@@ -34,8 +34,20 @@ cp .env.example .env
 VITE_API_BASE_URL=http://127.0.0.1:3000   # e.g. `sam local start-api`, or a deployed API Gateway stage URL
 ```
 
-`VITE_API_BASE_URL` is the only environment-specific configuration point — it is supplied
-independently for local development, staging, and production, and is never hard-coded.
+`VITE_API_BASE_URL` is supplied independently for local development, staging, and
+production, and is never hard-coded.
+
+Sign-in is configured separately (see [`../docs/authentication.md`](../docs/authentication.md)):
+
+```
+VITE_AUTH_MODE=none        # local, against `sam local start-api` (no authorizers enforced)
+VITE_AUTH_MODE=cognito     # deployed backend with AuthMode=COGNITO; also set:
+VITE_COGNITO_DOMAIN=...    #   stack output CognitoDomain
+VITE_COGNITO_CLIENT_ID=... #   stack output CognitoClientId
+```
+
+With `cognito`, every page requires sign-in through the Cognito hosted pages, and the
+app must be served from the backend's `AllowedOrigin`.
 
 ## Local development
 
@@ -74,8 +86,9 @@ frontend/
 │   ├── services/     HTTP calls to the backend API
 │   ├── hooks/        React hooks wrapping services/state
 │   ├── models/        frontend-only TypeScript interfaces (not shared with backend)
+│   ├── auth/          Cognito sign-in (PKCE), AuthGate route guard
 │   ├── utils/         fetch wrapper, formatting helpers
-│   └── config/        environment variable loading (VITE_API_BASE_URL)
+│   └── config/        environment variable loading (API URL, auth mode)
 ├── public/
 ├── tests/
 ├── vite.config.ts

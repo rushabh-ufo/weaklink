@@ -17,6 +17,16 @@ All responses are JSON. All error responses use the envelope:
 CORS: every response includes `Access-Control-Allow-Origin`, configured via the
 backend's `AllowedOrigin` SAM parameter — never hard-coded.
 
+Authentication: every endpoint except `GET /health` requires one of the
+following, depending on the backend's `AuthMode` parameter:
+
+- `COGNITO`: `Authorization: Bearer <Cognito ID token>`
+- `AWS_IAM`: a SigV4 signature
+
+Missing or invalid credentials get `401` (or `403` for an IAM principal
+without `execute-api:Invoke`) from API Gateway, before any handler runs.
+See [`authentication.md`](authentication.md).
+
 ---
 
 ## GET /health

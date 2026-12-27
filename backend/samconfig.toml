@@ -4,6 +4,12 @@ version = 0.1
 # region and Stage parameter — `sam deploy --config-env staging`, etc. — see
 # docs/infrastructure.md. `[default]` mirrors `dev` so a bare `sam deploy`
 # (no --config-env) still works for local iteration.
+#
+# AuthMode defaults to COGNITO, which also needs AdminEmail (the dashboard
+# user to create). It isn't set below, to keep personal emails out of the
+# repo, so a deploy without it stops early with "AdminEmail is required". Either
+# add `AdminEmail=\"you@example.com\"` to your own copy's parameter_overrides,
+# or pass AuthMode=AWS_IAM for API-only use. See docs/authentication.md.
 
 [default]
 [default.global.parameters]

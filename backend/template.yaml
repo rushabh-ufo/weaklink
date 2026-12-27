@@ -21,6 +21,29 @@ Parameters:
       S3/CloudFront URL of the deployed frontend). Configurable per environment instead
       of being hard-coded, since the frontend is deployed and versioned independently.
 
+  AuthMode:
+    Type: String
+    Default: COGNITO
+    AllowedValues: [COGNITO, AWS_IAM]
+    Description: >
+      How API Gateway authenticates callers. Every route except GET /health
+      requires auth; there is deliberately no unauthenticated mode, because
+      the API exposes the analyzed account's Lambda/IAM layout and can start
+      paid scans. COGNITO (default): the dashboard signs in through a Cognito
+      user pool created by this stack (one admin user, no self-signup) and
+      sends the ID token as a bearer token. AWS_IAM: callers sign requests
+      with SigV4 and need execute-api:Invoke on this API; for CLI/CI use
+      only, since the dashboard cannot sign requests. See docs/authentication.md.
+      Locally, `sam local start-api` does not enforce either mode.
+
+  AdminEmail:
+    Type: String
+    Default: ""
+    Description: >
+      Required when AuthMode is COGNITO. Email address of the single dashboard
+      user the stack creates; Cognito emails it a temporary password. Ignored
+      for AWS_IAM.
+
   LogRetentionInDays:
     Type: Number
     Default: 14
@@ -41,6 +64,16 @@ Parameters:
       Wall-clock budget, in milliseconds, for the optional source-code
       analyzer to scan one function's deployment package before it stops
       early and returns whatever it found so far.
+
+Conditions:
+  UseCognito: !Equals [!Ref AuthMode, COGNITO]
+
+Rules:
+  CognitoNeedsAdminEmail:
+    RuleCondition: !Equals [!Ref AuthMode, COGNITO]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AdminEmail, ""]]
+        AssertDescription: AdminEmail is required when AuthMode is COGNITO.
 
 Globals:
   Function:
@@ -70,9 +103,24 @@ Resources:
       StageName: !Ref Stage
       Cors:
         AllowOrigin: !Sub "'${AllowedOrigin}'"
-        AllowHeaders: "'Content-Type,Authorization'"
+        # X-Amz-* are the SigV4 headers, needed only for AuthMode=AWS_IAM
+        # callers running in a browser.
+        AllowHeaders: "'Content-Type,Authorization,X-Amz-Date,X-Amz-Security-Token'"
         AllowMethods: "'GET,POST,OPTIONS'"
         MaxAge: "'600'"
+      # DefaultAuthorizer is a plain parameter Ref, not !If: SAM rejects
+      # intrinsic functions there but substitutes parameter values while
+      # transforming. That's also why the authorizer's key is literally
+      # COGNITO, so it matches the AuthMode value. GET /health opts out per
+      # route (Auth: Authorizer: NONE below).
+      Auth:
+        DefaultAuthorizer: !Ref AuthMode
+        # Browsers send CORS preflight (OPTIONS) without credentials, so it
+        # must stay unauthenticated or every cross-origin call fails.
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          COGNITO:
+            UserPoolArn: !GetAtt DashboardUserPool.Arn
       GatewayResponses:
         DEFAULT_4XX:
           ResponseParameters:
@@ -82,6 +130,87 @@ Resources:
           ResponseParameters:
             Headers:
               Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+
+  # ---------------------------------------------------------------------------
+  # Cognito — dashboard sign-in (AuthMode=COGNITO). One deployment belongs to
+  # one owner, so this is a login gate rather than a tenant system: no
+  # self-signup, one admin-created user, no per-user data scoping.
+  #
+  # The user pool itself is created in every AuthMode. SAM always writes the
+  # COGNITO authorizer above into the API definition (even when the API's
+  # default is AWS_IAM), and API Gateway rejects an authorizer with no user
+  # pool. An unused, empty pool costs nothing. The app client, hosted-UI
+  # domain and admin user exist only for AuthMode=COGNITO.
+  # ---------------------------------------------------------------------------
+  DashboardUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub weaklink-users-${Stage}
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 7
+
+  DashboardUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: UseCognito
+    Properties:
+      ClientName: !Sub weaklink-dashboard-${Stage}
+      UserPoolId: !Ref DashboardUserPool
+      # Public client: a browser app can't keep a secret. The frontend uses
+      # the authorization-code flow with PKCE instead.
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs:
+        - !Sub ${AllowedOrigin}/auth/callback
+      LogoutURLs:
+        - !Sub ${AllowedOrigin}/
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+
+  # Hosted sign-in pages at https://<prefix>.auth.<region>.amazoncognito.com.
+  # Prefixes are unique per region across all of AWS, hence the account ID.
+  DashboardUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Condition: UseCognito
+    Properties:
+      Domain: !Sub weaklink-${Stage}-${AWS::AccountId}
+      UserPoolId: !Ref DashboardUserPool
+
+  DashboardAdminUser:
+    Type: AWS::Cognito::UserPoolUser
+    Condition: UseCognito
+    Properties:
+      UserPoolId: !Ref DashboardUserPool
+      Username: !Ref AdminEmail
+      DesiredDeliveryMediums: [EMAIL]
+      UserAttributes:
+        - Name: email
+          Value: !Ref AdminEmail
+        - Name: email_verified
+          Value: "true"
 
   # ---------------------------------------------------------------------------
   # DynamoDB — analysis results table (skeleton key schema; see docs/architecture.md)
@@ -152,6 +281,8 @@ Resources:
             RestApiId: !Ref AnalyzerApi
             Path: /health
             Method: GET
+            Auth:
+              Authorizer: NONE
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -675,6 +806,27 @@ Outputs:
   ApiUrl:
     Description: Invoke URL of the deployed API Gateway stage.
     Value: !Sub "https://${AnalyzerApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}/"
+
+  AuthModeInUse:
+    Description: How the API authenticates callers (the AuthMode parameter).
+    Value: !Ref AuthMode
+
+  CognitoDomain:
+    Condition: UseCognito
+    Description: Hosted sign-in domain. Set it as the frontend's VITE_COGNITO_DOMAIN.
+    Value: !Sub https://${DashboardUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
+
+  CognitoClientId:
+    Condition: UseCognito
+    Description: Dashboard app client ID. Set it as the frontend's VITE_COGNITO_CLIENT_ID.
+    Value: !Ref DashboardUserPoolClient
+
+  CognitoUserPoolId:
+    Description: >
+      User pool for dashboard sign-in. Add more users here with
+      `aws cognito-idp admin-create-user` (AuthMode=COGNITO only; the pool
+      exists but is unused under AWS_IAM).
+    Value: !Ref DashboardUserPool
 
   AnalysisTableName:
     Description: Name of the DynamoDB table storing analysis results.

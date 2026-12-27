@@ -11,7 +11,7 @@
 
 ## 1. Design overview and key decisions
 
-The tool evolves from the spec's "on-demand CLI batch process" into a hosted, serverless, multi-tenant-capable web application, while preserving every requirement from the approved spec (read-only, deterministic scoring, partial-failure isolation, redaction, auditability).
+The tool evolves from the spec's "on-demand CLI batch process" into a self-hosted, serverless web application that each owner deploys into their own AWS account (single-tenant: one deployment, one owner, no tenant isolation), while preserving every requirement from the approved spec (read-only, deterministic scoring, partial-failure isolation, redaction, auditability).
 
 Three decisions shape everything below:
 
@@ -102,9 +102,9 @@ flowchart TB
 | Component | Responsibility | Notes |
 |---|---|---|
 | **React SPA** (S3 + CloudFront) | Scan submission, progress view, per-function drill-down, graph visualization, exports | Static hosting; no server-rendered secrets |
-| **Cognito User Pool** | Human authentication for the SPA | JWT bearer tokens to API Gateway |
+| **Cognito User Pool** | Human authentication for the SPA: a login gate for the deployment's owner, not a tenant system (admin-created users only, no per-user data scoping) | JWT bearer tokens to API Gateway |
 | **AWS WAF** | Rate limiting, common web exploit protection in front of API Gateway | |
-| **API Gateway** | Thin, synchronous REST surface: create/read jobs, read results, never runs the scan itself | Cognito authorizer + IAM authorizer (for CI/machine callers) |
+| **API Gateway** | Thin, synchronous REST surface: create/read jobs, read results, never runs the scan itself | One authorizer per deployment, chosen by the `AuthMode` parameter: Cognito (dashboard) or IAM/SigV4 (CLI/CI). See [`docs/authentication.md`](docs/authentication.md) |
 | **API Lambdas** | Validate request, write/read DynamoDB job or result records, start Step Functions executions | Fast (<1s), no AWS discovery work happens here |
 | **Step Functions state machine** | Orchestrates the whole scan: discovery → per-function pipeline (Distributed Map) → aggregation → persistence | Owns retries, concurrency limits, partial-failure isolation |
 | **Discovery Task (Lambda)** | Assumes the target role, lists/filters Lambda functions, writes the work-item list Distributed Map will iterate | One per scan |
@@ -137,7 +137,7 @@ sequenceDiagram
 
     User->>UI: Click "Run scan" (account, region, scope)
     UI->>APIGW: POST /scans {accountId, region, scope}
-    APIGW->>ScanAPI: invoke (Cognito-authenticated)
+    APIGW->>ScanAPI: invoke (authenticated: Cognito or IAM)
     ScanAPI->>DDB: Conditional put ScanJob (status=PENDING)
     ScanAPI->>SFN: StartExecution(scanId, accountId, region, scope)
     ScanAPI-->>APIGW: 202 Accepted {scanId}
@@ -296,7 +296,7 @@ One secret per registered target account, holding only the `ExternalId` used in 
 
 ## 7. API interfaces
 
-Exposed via API Gateway (HTTP API), Cognito-authorized for the SPA, IAM-authorized (SigV4) for machine/CI callers.
+Exposed via API Gateway, authorized either by Cognito (for the SPA) or by IAM/SigV4 (for machine/CI callers), picked per deployment with the `AuthMode` parameter. See [`docs/authentication.md`](docs/authentication.md).
 
 | Method & path | Purpose | Sync/Async |
 |---|---|---|
@@ -333,7 +333,7 @@ Design stance: **Bedrock enriches presentation, never determines outcome.**
 
 | Layer | Control |
 |---|---|
-| Frontend → API | Cognito-issued JWT required on every call (except health check); CloudFront + WAF in front of both the SPA origin and the API |
+| Frontend → API | Every call except the health check requires either a Cognito-issued JWT (`AuthMode=COGNITO`) or a SigV4 signature (`AuthMode=AWS_IAM`). No unauthenticated mode exists. CloudFront + WAF in front of both the SPA origin and the API |
 | API → Orchestration | API Lambdas only ever start/read Step Functions executions and DynamoDB items — they never hold cross-account credentials |
 | Orchestration → Target account | Exclusively via `sts:AssumeRole` with a required `ExternalId` condition (confused-deputy protection); session duration minimized (e.g., 1 hour); credentials held only in the invoking Lambda's memory for that single invocation, never logged, never persisted (NFR-SEC-3) |
 | Target account role | Read-only only (§10); trust policy scoped to specific tooling-account Lambda execution role ARNs, not the whole account |
@@ -342,7 +342,7 @@ Design stance: **Bedrock enriches presentation, never determines outcome.**
 | Secret handling | Env var values matching secret-like key patterns are redacted **before** the first write to any datastore (not just at render time); unredacted values, if explicitly opted into, go to a separate KMS-encrypted S3 object, never DynamoDB |
 | Least privilege | Every Lambda has its own narrowly-scoped execution role (§10) — no shared "do everything" role |
 | Auditability | CloudTrail enabled in the tooling account for all `AssumeRole` calls into target accounts and all Bedrock invocations; every scan record stores which scoring-model version and which IAM/data snapshot produced it |
-| Multi-tenancy isolation (future, §13) | Every DynamoDB key and S3 prefix is namespaced by `accountId` (and later `region`/`campaignId`), and API authorization checks the caller's registered-account access before any read |
+| Tenancy | Single-tenant by design: every authenticated caller of a deployment sees all of its data. Isolating two groups means deploying two stacks. Multi-tenancy is out of scope |
 
 ---
 
@@ -423,10 +423,11 @@ The design above already treats **account** and **region** as parameters of a si
 3. **Cross-account/cross-region graph merge**: the per-scan graph (§5.1) already namespaces nodes by function ARN, which is globally unique across accounts and regions — a **Global Rollup** step run after all child scans in a campaign complete simply unions their node/edge sets (no ID collision handling needed beyond what ARNs already provide) into one campaign-level graph, stored under `GSI3` (§6.1).
 4. **Data model headroom already exists**: `GSI2` (account scan history) and `GSI3` (campaign rollup) were included in §6.1 specifically so this extension adds new query patterns without any table redesign or backfill.
 5. **API surface extension**: new endpoints (`POST /campaigns`, `GET /campaigns/{id}`, `GET /campaigns/{id}/graph`) sit alongside the existing `/scans/*` endpoints and reuse the same job-status/polling pattern from §3 — no change to the existing single-scan endpoints.
-6. **Authorization boundary**: once multiple accounts are registered, API authorization must check that the calling user is entitled to the specific `accountId`/`campaignId` being requested (a Cognito group or custom claim mapping user → allowed account list) — this is the one genuinely new control needed, called out explicitly since §9's security model assumed a single-tenant user base.
-7. **Cost/quota isolation**: per-account `MaxConcurrency` settings (§12) become per-account configuration rather than a single global value, so one very large or heavily-throttled account in a multi-account campaign can't degrade the scan speed of others running in parallel.
+6. **Cost/quota isolation**: per-account `MaxConcurrency` settings (§12) become per-account configuration rather than a single global value, so one very large or heavily-throttled account in a multi-account campaign can't degrade the scan speed of others running in parallel.
 
-Net effect: multi-account/multi-region is additive (new campaign-orchestration layer, new GSIs already reserved, new auth check) rather than a rework of discovery, scoring, or the data model — because the single-scan design was already parameterized by account and region from the start.
+This is multi-account for **one owner** (scanning several of their own accounts from one deployment), not multi-tenancy. Every signed-in user of a deployment still sees every account it scans, and no per-user authorization is planned.
+
+Net effect: multi-account/multi-region is additive (new campaign-orchestration layer, new GSIs already reserved) rather than a rework of discovery, scoring, or the data model — because the single-scan design was already parameterized by account and region from the start.
 
 ---
 
@@ -442,4 +443,4 @@ Not implemented now, but the natural fit given every component chosen: **AWS CDK
 2. Retention policy for scan history in DynamoDB/S3 (how long do old scans stay queryable before archival/deletion) — affects `DELETE /scans/{scanId}` and storage cost.
 3. Whether campaign-level scans (§13) are needed in the first implementation phase or can genuinely wait, given the spec marked multi-account/region as out of scope for v1.
 4. Which Bedrock model to pin for the Narrative Generator, and whether narrative generation should be per-function (higher cost, more targeted) or a single call summarizing the top-N riskiest functions (cheaper, less granular).
-5. Whether CI/machine callers (IAM/SigV4 auth path) are needed at launch or are a fast-follow — affects whether the IAM authorizer path on API Gateway needs to ship in phase 1.
+5. ~~Whether CI/machine callers (IAM/SigV4 auth path) are needed at launch.~~ Resolved: both paths ship, one per deployment via the `AuthMode` parameter (`COGNITO` or `AWS_IAM`). See [`docs/authentication.md`](docs/authentication.md).

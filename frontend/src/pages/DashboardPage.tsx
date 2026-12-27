@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { BackendStatusBadge } from '../components/BackendStatusBadge';
 import { AccountBar } from '../components/AccountBar';
+import { SignOutButton } from '../auth/AuthGate';
 import { SummaryCards } from '../components/SummaryCards';
 import { FunctionsTable } from '../components/FunctionsTable';
 import { useAccount } from '../hooks/useAccount';
@@ -20,7 +21,10 @@ export function DashboardPage() {
     <main className="dashboard">
       <header className="dashboard__header">
         <h1>Weaklink</h1>
-        <BackendStatusBadge />
+        <div className="dashboard__header-actions">
+          <BackendStatusBadge />
+          <SignOutButton />
+        </div>
       </header>
 
       <AccountBar value={accountId} onSubmit={setAccountId} />
