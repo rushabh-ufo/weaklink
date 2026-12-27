@@ -1,0 +1,699 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Weaklink — Backend API skeleton.
+  API Gateway + Node.js 22 Lambda handlers + DynamoDB analysis results table.
+  This template does NOT provision the frontend (React SPA / S3 bucket) —
+  the frontend has its own independent build and deployment lifecycle.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment stage name, used in resource naming and as the API Gateway stage.
+
+  AllowedOrigin:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: >
+      CORS allowed origin for the frontend (e.g. the Vite dev server locally, or the
+      S3/CloudFront URL of the deployed frontend). Configurable per environment instead
+      of being hard-coded, since the frontend is deployed and versioned independently.
+
+  LogRetentionInDays:
+    Type: Number
+    Default: 14
+    Description: CloudWatch Logs retention period for all Lambda function log groups.
+
+  MaxSourceCodePackageSizeBytes:
+    Type: Number
+    Default: 52428800 # 50 MB
+    Description: >
+      Safety cap for the optional source-code dependency analyzer (disabled by
+      default, opted into per scan): the largest deployment package it will
+      download and scan. See docs/dependency-discovery.md.
+
+  MaxSourceCodeAnalysisDurationMs:
+    Type: Number
+    Default: 5000
+    Description: >
+      Wall-clock budget, in milliseconds, for the optional source-code
+      analyzer to scan one function's deployment package before it stops
+      early and returns whatever it found so far.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+    Tracing: Active
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        TABLE_NAME: !Ref AnalysisTable
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        LOG_LEVEL: INFO
+        MAX_SOURCE_CODE_PACKAGE_SIZE_BYTES: !Ref MaxSourceCodePackageSizeBytes
+        MAX_SOURCE_CODE_ANALYSIS_DURATION_MS: !Ref MaxSourceCodeAnalysisDurationMs
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # API Gateway (REST API) — explicit resource so CORS/GatewayResponses can be
+  # configured without hard-coding the allowed origin.
+  # ---------------------------------------------------------------------------
+  AnalyzerApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub weaklink-api-${Stage}
+      StageName: !Ref Stage
+      Cors:
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+        MaxAge: "'600'"
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB — analysis results table (skeleton key schema; see docs/architecture.md)
+  # ---------------------------------------------------------------------------
+  AnalysisTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub weaklink-analysis-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: gsi1pk
+          AttributeType: S
+        - AttributeName: gsi1sk
+          AttributeType: S
+        - AttributeName: gsi2pk
+          AttributeType: S
+        - AttributeName: gsi2sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        # Reserved for a future "top-N riskiest functions in a scan" view
+        # (DESIGN.md §6.1's GSI1: gsi1pk=SCAN#<scanId>, gsi1sk=TIER#<tier>#SCORE#<score>).
+        # Not yet written to or queried by any code — see docs/persistence.md.
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: gsi1pk
+              KeyType: HASH
+            - AttributeName: gsi1sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        # Account/region scan history, newest first — backs "list analyses" and
+        # "get latest analysis" (AnalysisRepository.listAnalysisJobs /
+        # getLatestAnalysisJob). gsi2pk=ACCOUNT#<accountId>#REGION#<region>,
+        # gsi2sk=SCAN#<createdAt>#<analysisId>. See docs/persistence.md.
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: gsi2pk
+              KeyType: HASH
+            - AttributeName: gsi2sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # ---------------------------------------------------------------------------
+  # Lambda functions — one handler per API operation.
+  # ---------------------------------------------------------------------------
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-health-${Stage}
+      Handler: health.handler
+      CodeUri: ./
+      Events:
+        Health:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /health
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/health.ts
+
+  StartAnalysisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-start-analysis-${Stage}
+      Handler: start-analysis.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          RUN_ANALYSIS_WORKER_FUNCTION_NAME: !Ref RunAnalysisWorkerFunction
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AnalysisTable
+        - LambdaInvokePolicy:
+            FunctionName: !Ref RunAnalysisWorkerFunction
+      Events:
+        StartAnalysis:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/start-analysis.ts
+
+  # ---------------------------------------------------------------------------
+  # IAM — the analysis worker's permissions are deliberately split across two
+  # roles rather than one, so the application's own execution permissions
+  # (DynamoDB persistence, CloudWatch Logs) can never be exercised by the
+  # same credentials that inspect the AWS account being analyzed, and vice
+  # versa. See docs/infrastructure.md for the full rationale; this is the
+  # single-account interim shape of DESIGN.md §10's target two-account model
+  # (tooling account vs. a customer-deployed read-only role reached via
+  # sts:AssumeRole) — same separation, same action set, not yet cross-account.
+  #
+  # RunAnalysisWorkerExecutionRole is the worker Lambda's actual execution
+  # role: DynamoDB CRUD on AnalysisTable, CloudWatch Logs for its own log
+  # group, and — the only thing connecting the two roles — sts:AssumeRole
+  # scoped to exactly TargetEnvironmentInspectionRole's ARN, nothing broader.
+  # TargetEnvironmentInspectionRole holds every read-only
+  # discovery/metrics/resilience-detection permission and nothing else: no
+  # DynamoDB access, no CloudWatch Logs, no way to invoke or modify anything
+  # — a credential leak or bug in the discovery code path can read the
+  # target account, never touch this application's own data store.
+  #
+  # RunAnalysisWorkerExecutionRole is given an explicit RoleName so
+  # TargetEnvironmentInspectionRole's trust policy can name it directly
+  # (a fixed ARN string built from that name, not !GetAtt) — !GetAtt in both
+  # directions would make CloudFormation reject the template as a circular
+  # dependency between the two roles.
+  # ---------------------------------------------------------------------------
+  RunAnalysisWorkerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub weaklink-worker-exec-${Stage}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AnalysisTableAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AnalysisTableCrud
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:BatchGetItem
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:ConditionCheckItem
+                  - dynamodb:DescribeTable
+                Resource:
+                  - !GetAtt AnalysisTable.Arn
+                  - !Sub "${AnalysisTable.Arn}/index/*"
+        - PolicyName: OwnLogGroupAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/weaklink-run-analysis-worker-${Stage}:*
+        # Globals.Function.Tracing: Active (X-Ray) applies to every function
+        # in this template; SAM only attaches the matching X-Ray write
+        # permission automatically for a function whose role *it* generates
+        # (via Policies:) — since this function brings its own Role:, that
+        # permission has to be granted here explicitly (X-Ray's actions
+        # aren't resource-scopable, same as AWS's own AWSXRayDaemonWriteAccess
+        # managed policy).
+        - PolicyName: XRayTracing
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteTraceSegments
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: "*"
+        - PolicyName: AssumeTargetEnvironmentInspectionRole
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AssumeInspectionRoleOnly
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !GetAtt TargetEnvironmentInspectionRole.Arn
+
+  TargetEnvironmentInspectionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub weaklink-inspection-${Stage}
+      # Trusts RunAnalysisWorkerExecutionRole by its fixed name (see comment
+      # above) — not !GetAtt, to avoid a circular resource dependency.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:role/weaklink-worker-exec-${Stage}
+            Action: sts:AssumeRole
+      # Read-only discovery/metrics/resilience-detection permissions — the
+      # same action set as the standalone customer-deployable role
+      # (target-account-role.yaml), kept in lock-step with it; see that
+      # file and docs/target-account-role.md for the full
+      # permission-by-permission rationale (why each action is needed, its
+      # resource scope, and which entries are ACTIVE vs RESERVED for a
+      # documented near-term capability). This role has no permission of
+      # any kind beyond what's listed below — it cannot write, invoke, or
+      # delete anything, in this account or any other.
+      Policies:
+        - PolicyName: LambdaReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ListFunctionsAccountWide
+                Effect: Allow
+                Action: lambda:ListFunctions
+                Resource: "*"
+              - Sid: ReadOneFunctionConfigAndTriggers
+                Effect: Allow
+                Action:
+                  - lambda:GetFunction
+                  - lambda:GetPolicy
+                  - lambda:GetFunctionEventInvokeConfig
+                  - lambda:ListEventSourceMappings
+                Resource: !Sub arn:aws:lambda:*:${AWS::AccountId}:function:*
+        - PolicyName: CloudWatchMetricsReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadMetrics
+                Effect: Allow
+                Action: cloudwatch:GetMetricData
+                Resource: "*"
+        - PolicyName: IamRolePolicyReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadRoleInlinePoliciesAndAttachments
+                Effect: Allow
+                Action:
+                  - iam:ListRolePolicies
+                  - iam:GetRolePolicy
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/*
+              - Sid: ReadManagedPolicyDocuments
+                Effect: Allow
+                Action:
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                Resource: arn:aws:iam::*:policy/*
+        - PolicyName: S3NotificationConfigReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadBucketNotificationConfig
+                Effect: Allow
+                Action: s3:GetBucketNotification
+                Resource: arn:aws:s3:::*
+        - PolicyName: DynamoDbMetadataReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadTableAndStreamMetadata
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeTable
+                  - dynamodb:DescribeStream
+                  - dynamodb:ListStreams
+                Resource: !Sub arn:aws:dynamodb:*:${AWS::AccountId}:table/*
+        - PolicyName: SqsAttributesReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadQueueAttributes
+                Effect: Allow
+                Action: sqs:GetQueueAttributes
+                Resource: !Sub arn:aws:sqs:*:${AWS::AccountId}:*
+        - PolicyName: SnsReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadTopicSubscriptionsAndAttributes
+                Effect: Allow
+                Action:
+                  - sns:ListSubscriptionsByTopic
+                  - sns:GetTopicAttributes
+                Resource: !Sub arn:aws:sns:*:${AWS::AccountId}:*
+        - PolicyName: EventBridgeReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadRuleAndTargets
+                Effect: Allow
+                Action:
+                  - events:DescribeRule
+                  - events:ListTargetsByRule
+                Resource: !Sub arn:aws:events:*:${AWS::AccountId}:rule/*
+        - PolicyName: ApiGatewayReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadRestApis
+                Effect: Allow
+                Action: apigateway:GET
+                Resource: arn:aws:apigateway:*::/restapis/*
+        - PolicyName: StepFunctionsReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStateMachineDefinition
+                Effect: Allow
+                Action: states:DescribeStateMachine
+                Resource: !Sub arn:aws:states:*:${AWS::AccountId}:stateMachine:*
+        - PolicyName: KinesisMetadataReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStreamSummary
+                Effect: Allow
+                Action: kinesis:DescribeStreamSummary
+                Resource: !Sub arn:aws:kinesis:*:${AWS::AccountId}:stream/*
+
+  # ---------------------------------------------------------------------------
+  # Analysis worker — not exposed via API Gateway. Invoked asynchronously by
+  # StartAnalysisFunction (Lambda `Event` invocation) to actually run
+  # AnalysisOrchestratorService.runAnalysis outside the API handler's own
+  # short timeout budget. A stand-in for the target Step Functions
+  # Distributed Map orchestration (DESIGN.md §1) — see
+  # docs/analysis-orchestration.md. Longer timeout/more memory than the API
+  # handlers: it runs the full per-function pipeline (dependency discovery,
+  # metrics, risk scoring, AI recommendations) for every discovered function.
+  #
+  # Role: (not Policies:) — see the IAM comment above for why its
+  # permissions are split across two separate roles.
+  # ---------------------------------------------------------------------------
+  RunAnalysisWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-run-analysis-worker-${Stage}
+      Handler: run-analysis-worker.handler
+      CodeUri: ./
+      Timeout: 900
+      MemorySize: 512
+      Role: !GetAtt RunAnalysisWorkerExecutionRole.Arn
+      Environment:
+        Variables:
+          TARGET_ENVIRONMENT_ROLE_ARN: !GetAtt TargetEnvironmentInspectionRole.Arn
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/run-analysis-worker.ts
+
+  ListAnalysesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-list-analyses-${Stage}
+      Handler: list-analyses.handler
+      CodeUri: ./
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalysisTable
+      Events:
+        ListAnalyses:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/list-analyses.ts
+
+  GetAnalysisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-get-analysis-${Stage}
+      Handler: get-analysis.handler
+      CodeUri: ./
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalysisTable
+      Events:
+        GetAnalysis:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis/{analysisId}
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/get-analysis.ts
+
+  GetFunctionsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-get-functions-${Stage}
+      Handler: get-functions.handler
+      CodeUri: ./
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalysisTable
+      Events:
+        GetFunctions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis/{analysisId}/functions
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/get-functions.ts
+
+  GetFunctionDetailsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-get-function-details-${Stage}
+      Handler: get-function-details.handler
+      CodeUri: ./
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalysisTable
+      Events:
+        GetFunctionDetails:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis/{analysisId}/functions/{functionArn}
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/get-function-details.ts
+
+  GetDependencyGraphFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-get-graph-${Stage}
+      Handler: get-dependency-graph.handler
+      CodeUri: ./
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalysisTable
+      Events:
+        GetDependencyGraph:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis/{analysisId}/graph
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/get-dependency-graph.ts
+
+  GetRisksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub weaklink-get-risks-${Stage}
+      Handler: get-risks.handler
+      CodeUri: ./
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalysisTable
+      Events:
+        GetRisks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AnalyzerApi
+            Path: /analysis/{analysisId}/risks
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/get-risks.ts
+
+  # ---------------------------------------------------------------------------
+  # CloudWatch Logs — explicit log groups (retention + naming), one per function.
+  # ---------------------------------------------------------------------------
+  HealthFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${HealthFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  StartAnalysisFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${StartAnalysisFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  RunAnalysisWorkerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${RunAnalysisWorkerFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  ListAnalysesFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ListAnalysesFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  GetAnalysisFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetAnalysisFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  GetFunctionsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetFunctionsFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  GetFunctionDetailsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetFunctionDetailsFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  GetDependencyGraphFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetDependencyGraphFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+  GetRisksFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetRisksFunction}
+      RetentionInDays: !Ref LogRetentionInDays
+
+Outputs:
+  DeployedRegion:
+    Description: >
+      AWS region this stack was deployed into (AWS::Region — set by
+      `sam deploy --region`/samconfig.toml's per-environment `region`, not a
+      template parameter; CloudFormation stacks don't choose their own
+      deploy region). See docs/infrastructure.md.
+    Value: !Ref AWS::Region
+
+  ApiUrl:
+    Description: Invoke URL of the deployed API Gateway stage.
+    Value: !Sub "https://${AnalyzerApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}/"
+
+  AnalysisTableName:
+    Description: Name of the DynamoDB table storing analysis results.
+    Value: !Ref AnalysisTable
+
+  RunAnalysisWorkerExecutionRoleArn:
+    Description: >
+      Execution role for the analysis worker Lambda — this application's own
+      permissions (DynamoDB, its own logs) plus sts:AssumeRole into
+      TargetEnvironmentInspectionRoleArn. See docs/infrastructure.md.
+    Value: !GetAtt RunAnalysisWorkerExecutionRole.Arn
+
+  TargetEnvironmentInspectionRoleArn:
+    Description: >
+      Read-only role assumed for every AWS API call that inspects the account
+      being analyzed. Deliberately separate from
+      RunAnalysisWorkerExecutionRoleArn — see docs/infrastructure.md. Today
+      this role lives in the same account/stack as everything else (the
+      interim single-account shape); pointing TargetEnvironmentRoleArn at a
+      role in a genuinely separate account is how this becomes real
+      cross-account access later, with no code changes.
+    Value: !GetAtt TargetEnvironmentInspectionRole.Arn

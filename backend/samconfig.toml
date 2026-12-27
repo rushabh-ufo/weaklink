@@ -1,0 +1,93 @@
+version = 0.1
+
+# Named environments below (dev/staging/prod) each pin their own deployment
+# region and Stage parameter — `sam deploy --config-env staging`, etc. — see
+# docs/infrastructure.md. `[default]` mirrors `dev` so a bare `sam deploy`
+# (no --config-env) still works for local iteration.
+
+[default]
+[default.global.parameters]
+stack_name = "weaklink-backend-dev"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_NAMED_IAM"
+confirm_changeset = true
+resolve_s3 = true
+region = "us-east-1"
+parameter_overrides = "Stage=\"dev\" AllowedOrigin=\"http://localhost:5173\""
+
+[default.package.parameters]
+resolve_s3 = true
+
+[default.local_start_api.parameters]
+warm_containers = "EAGER"
+
+[default.sync.parameters]
+watch = true
+
+# --- dev -----------------------------------------------------------------
+
+[dev]
+[dev.global.parameters]
+stack_name = "weaklink-backend-dev"
+
+[dev.build.parameters]
+cached = true
+parallel = true
+
+[dev.deploy.parameters]
+capabilities = "CAPABILITY_NAMED_IAM"
+confirm_changeset = true
+resolve_s3 = true
+region = "us-east-1"
+parameter_overrides = "Stage=\"dev\" AllowedOrigin=\"http://localhost:5173\""
+
+[dev.package.parameters]
+resolve_s3 = true
+
+# --- staging ---------------------------------------------------------------
+
+[staging]
+[staging.global.parameters]
+stack_name = "weaklink-backend-staging"
+
+[staging.build.parameters]
+cached = true
+parallel = true
+
+[staging.deploy.parameters]
+capabilities = "CAPABILITY_NAMED_IAM"
+confirm_changeset = true
+resolve_s3 = true
+region = "us-west-2"
+parameter_overrides = "Stage=\"staging\" AllowedOrigin=\"https://staging.weaklink.example.com\""
+
+[staging.package.parameters]
+resolve_s3 = true
+
+# --- prod ------------------------------------------------------------------
+
+[prod]
+[prod.global.parameters]
+stack_name = "weaklink-backend-prod"
+
+[prod.build.parameters]
+cached = true
+parallel = true
+
+[prod.deploy.parameters]
+capabilities = "CAPABILITY_NAMED_IAM"
+confirm_changeset = true
+resolve_s3 = true
+region = "us-east-1"
+parameter_overrides = "Stage=\"prod\" AllowedOrigin=\"https://weaklink.example.com\""
+
+[prod.package.parameters]
+resolve_s3 = true

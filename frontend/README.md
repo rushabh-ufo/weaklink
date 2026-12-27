@@ -1,0 +1,111 @@
+# Frontend — Weaklink
+
+Standalone React + TypeScript + Vite application. Fully independent of
+`backend/` — its own `package.json`, `tsconfig.json`, models, and test
+configuration. It talks to the backend exclusively over HTTP REST (see
+[`../docs/api-contract.md`](../docs/api-contract.md)); it never imports backend code.
+
+## Stack
+
+- React 18 + TypeScript
+- Vite (dev server + build)
+- Vitest + Testing Library (unit tests)
+
+## Prerequisites
+
+- Node.js 22.x (matches the backend's runtime; not a hard requirement for Vite itself)
+
+## Install
+
+```bash
+cd frontend
+npm install
+```
+
+## Configuration
+
+Copy `.env.example` to `.env` and set the backend API URL for your environment:
+
+```bash
+cp .env.example .env
+```
+
+```
+VITE_API_BASE_URL=http://127.0.0.1:3000   # e.g. `sam local start-api`, or a deployed API Gateway stage URL
+```
+
+`VITE_API_BASE_URL` is the only environment-specific configuration point — it is supplied
+independently for local development, staging, and production, and is never hard-coded.
+
+## Local development
+
+```bash
+npm run dev        # Vite dev server, http://localhost:5173
+```
+
+Run the backend locally in a separate terminal (`sam local start-api` from `backend/`) so
+`VITE_API_BASE_URL` has something to talk to.
+
+## Tests
+
+```bash
+npm test           # vitest run
+npm run test:watch
+```
+
+## Build
+
+```bash
+npm run build      # tsc --noEmit && vite build
+```
+
+Produces static assets under `frontend/dist/`. These files are uploaded to an
+Amazon S3 bucket independently of this repository's build step — **no frontend
+deployment automation exists yet**, and the backend's `template.yaml` does not
+provision a frontend bucket.
+
+## Project layout
+
+```
+frontend/
+├── src/
+│   ├── components/   presentational/UI components
+│   ├── pages/        route-level views
+│   ├── services/     HTTP calls to the backend API
+│   ├── hooks/        React hooks wrapping services/state
+│   ├── models/        frontend-only TypeScript interfaces (not shared with backend)
+│   ├── utils/         fetch wrapper, formatting helpers
+│   └── config/        environment variable loading (VITE_API_BASE_URL)
+├── public/
+├── tests/
+├── vite.config.ts
+└── package.json
+```
+
+## Current status
+
+- **Dashboard** (`/`): enter an AWS account ID (persisted to `localStorage`)
+  to load that account's latest analysis. Shows five summary cards (total
+  functions, Critical/High/Medium/Low risk counts) and a sortable,
+  filterable table of every function in the analysis (function, runtime,
+  dependency count, error rate, throttle rate, risk score, risk level) —
+  filterable by risk level, runtime, and AWS service dependency, and by a
+  function-name search. Clicking a function name (or its row) opens its
+  detail page; a link opens the dependency graph for the same analysis.
+- **Dependency graph** (`/analysis/:analysisId/graph`): the account-wide
+  discovered-dependency graph, with a distinct node type per AWS service
+  (Lambda, S3, DynamoDB, SQS, SNS, EventBridge, API Gateway, Step
+  Functions), filterable by risk level. Clicking a Lambda node surfaces its
+  risk score, error rate, dependency count, and recommendations inline.
+- **Function detail** (`/analysis/:analysisId/functions/:functionArn`):
+  configuration, risk score breakdown, missing resilience controls,
+  dependencies, metrics, and AI risk analysis (summary, failure scenarios,
+  recommendations) for one function.
+- Routing is `react-router-dom`; all data fetching goes through
+  `services/analysis.service.ts` against the endpoints in
+  [`../docs/api-contract.md`](../docs/api-contract.md) — no mock data.
+
+Not yet built: an analysis-submission form (starting a new scan, including a
+demo-mode one, from the UI — today you `POST /analysis` directly; see
+[`../docs/demo-mode.md`](../docs/demo-mode.md) for the demo-mode request
+shape).

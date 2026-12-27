@@ -1,0 +1,17 @@
+{
+  "httpMethod": "GET",
+  "path": "/health",
+  "resource": "/health",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "queryStringParameters": null,
+  "pathParameters": null,
+  "requestContext": {
+    "resourcePath": "/health",
+    "httpMethod": "GET",
+    "stage": "dev"
+  },
+  "body": null,
+  "isBase64Encoded": false
+}

@@ -1,0 +1,364 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Weaklink — read-only target-account analyzer
+  role. Deploys ONLY an IAM role; no Lambda, API Gateway, or DynamoDB
+  resources. Deployed independently of backend/template.yaml, and typically
+  in a DIFFERENT AWS account: the account being analyzed, not the account
+  running the analyzer's own Lambda/API Gateway/DynamoDB stack. See
+  ../docs/target-account-role.md for the full permission-by-permission
+  rationale and ../docs/infrastructure.md for how this relates to
+  RunAnalysisWorkerExecutionRole / TargetEnvironmentInspectionRole in the
+  main stack.
+  Every permission below is read-only (Get/List/Describe) — this role can
+  never create, update, delete, or invoke anything in the account it's
+  deployed into.
+
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: >
+      ARN of the IAM role in the analyzer's own (tooling) account that is
+      allowed to assume this role — RunAnalysisWorkerExecutionRole's ARn
+      from the analyzer's own stack (see backend/template.yaml's
+      RunAnalysisWorkerExecutionRoleArn output). Required — this role trusts
+      exactly one principal, never a whole account or "*".
+    AllowedPattern: ^arn:aws:iam::\d{12}:role/.+$
+    ConstraintDescription: Must be an IAM role ARN (arn:aws:iam::<account-id>:role/<role-name>).
+
+  ExternalId:
+    Type: String
+    Description: >
+      Shared secret required in the AssumeRole call's ExternalId, alongside
+      TrustedPrincipalArn — confused-deputy protection (DESIGN.md §10),
+      since IAM role trust alone doesn't prevent the trusted principal's
+      *other* callers from assuming this role on the account's behalf.
+      Generate a random value per target account and share it with the
+      analyzer operator out-of-band; never reuse it across accounts.
+    NoEcho: true
+    MinLength: 16
+
+  RoleName:
+    Type: String
+    Default: WeaklinkReadOnlyRole
+    Description: Name of the role created in this account. Change only if it collides with an existing role.
+
+  MaxSessionDurationSeconds:
+    Type: Number
+    Default: 3600
+    MinValue: 3600
+    MaxValue: 43200
+    Description: >
+      Longest an assumed session may last (DESIGN.md §10: "session duration
+      minimized"). 3600 (one hour, the AWS::IAM::Role minimum) is enough for
+      one analysis run.
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # The role itself. Trust policy grants sts:AssumeRole to exactly
+  # TrustedPrincipalArn, gated by ExternalId — nothing else can assume it,
+  # and even TrustedPrincipalArn can't without also supplying ExternalId.
+  # ---------------------------------------------------------------------------
+  AnalyzerReadOnlyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      MaxSessionDuration: !Ref MaxSessionDurationSeconds
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: TrustAnalyzerToolingAccountOnly
+            Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        # -----------------------------------------------------------------
+        # Lambda — spec FR-DISC-1..3 (function discovery), FR-CFG-1..10
+        # (per-function configuration), FR-DEP-1/2 (inbound triggers: event
+        # source mappings + the function's own resource policy), FR-DEP-3/4
+        # (outbound: async invoke destinations).
+        #
+        # lambda:ListFunctions   — enumerate every function in the account/region
+        #                          (backend/src/services/lambda-discovery.service.ts).
+        #                          Function ARNs aren't known ahead of a scan, so
+        #                          this is the one action here that genuinely
+        #                          needs Resource: "*" rather than a function ARN.
+        # lambda:GetFunction     — configuration, code location (a pre-signed
+        #                          download URL — never used to invoke or modify
+        #                          the function), tags, reserved concurrency
+        #                          (lambda-discovery.service.ts; also
+        #                          dependencies/source-code-dependency.resolver.ts,
+        #                          only when a scan opts into the disabled-by-
+        #                          default source-code analyzer — see
+        #                          ../docs/dependency-discovery.md).
+        # lambda:GetPolicy       — the function's resource-based policy, to infer
+        #                          S3/SNS/EventBridge/API-Gateway triggers from
+        #                          the SourceArn conditions those services attach
+        #                          (dependency-discovery.service.ts).
+        # lambda:GetFunctionEventInvokeConfig — configured on-success/on-failure
+        #                          destinations and retry attempts
+        #                          (dependencies/event-invoke-config-dependency.resolver.ts;
+        #                          resilience/lambda-async-invoke-controls.detector.ts).
+        # lambda:ListEventSourceMappings — SQS/Kinesis/DynamoDB-Streams/Amazon-MQ/
+        #                          MSK triggers configured as event source mappings
+        #                          (triggers/event-source-mapping-trigger.resolver.ts).
+        - PolicyName: LambdaReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ListFunctionsAccountWide
+                Effect: Allow
+                Action: lambda:ListFunctions
+                Resource: "*"
+              - Sid: ReadOneFunctionConfigAndTriggers
+                Effect: Allow
+                Action:
+                  - lambda:GetFunction
+                  - lambda:GetPolicy
+                  - lambda:GetFunctionEventInvokeConfig
+                  - lambda:ListEventSourceMappings
+                Resource: !Sub arn:aws:lambda:*:${AWS::AccountId}:function:*
+
+        # -----------------------------------------------------------------
+        # CloudWatch — spec FR-MET-1..4 (the analyzed function's own
+        # invocation/error/throttle/duration/concurrency metrics) and the
+        # dependency-health signals in
+        # backend/src/services/dependency-health.service.ts (SQS queue
+        # depth, DynamoDB throttling, API Gateway latency/5xx, a dependency
+        # Lambda's own error rate, Step Functions execution failures — see
+        # ../docs/dependency-discovery.md). CloudWatch metric actions do not
+        # support resource-level permissions at all (an AWS/IAM platform
+        # limitation, not a choice made here) — Resource: "*" is the only
+        # valid value; the read-only Action is what bounds this grant.
+        - PolicyName: CloudWatchMetricsReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadMetrics
+                Effect: Allow
+                Action: cloudwatch:GetMetricData
+                Resource: "*"
+
+        # -----------------------------------------------------------------
+        # IAM — spec FR-DEP-4 (outbound dependency inference from the
+        # function's execution role's own policies). A permission granted in
+        # an Allow statement only proves the function is *permitted* to
+        # touch a resource, never that it does — every dependency this
+        # infers starts at LOW confidence (see
+        # dependencies/iam-policy-dependency.resolver.ts). Split into two
+        # statements because role-scanning and policy-document-reading are
+        # different IAM resource types (role/* vs policy/*); the policy/*
+        # grant covers AWS-managed policies too (they live under the literal
+        # "aws" pseudo-account segment, which the account wildcard matches),
+        # since a scanned role commonly has one attached (e.g.
+        # AWSLambdaBasicExecutionRole).
+        #
+        # iam:ListRolePolicies         — enumerate a role's inline policies.
+        # iam:GetRolePolicy            — read one inline policy's document.
+        # iam:ListAttachedRolePolicies — enumerate a role's attached managed policies.
+        # iam:GetPolicy / GetPolicyVersion — read a managed policy's current document.
+        #
+        # Deliberately NOT granted: iam:GetRole (nothing in this codebase
+        # reads a role's own metadata/trust policy — only its *permission*
+        # policies) — see ../docs/target-account-role.md's "considered and
+        # excluded" section.
+        - PolicyName: IamRolePolicyReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadRoleInlinePoliciesAndAttachments
+                Effect: Allow
+                Action:
+                  - iam:ListRolePolicies
+                  - iam:GetRolePolicy
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/*
+              - Sid: ReadManagedPolicyDocuments
+                Effect: Allow
+                Action:
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                Resource: arn:aws:iam::*:policy/*
+
+        # -----------------------------------------------------------------
+        # S3 — spec FR-DEP-5 (S3 -> Lambda triggers). S3 has no per-function
+        # "list my notification targets" API; the bucket is identified from
+        # the function's own resource policy (already covered by
+        # lambda:GetPolicy above), then enriched with the bucket's own
+        # notification configuration for the specific event types/filters
+        # (triggers/s3-trigger.resolver.ts). Bucket-level configuration
+        # only — no s3:GetObject/ListBucket/GetBucketPolicy or any other
+        # action that would read bucket *contents* or other bucket settings.
+        - PolicyName: S3NotificationConfigReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadBucketNotificationConfig
+                Effect: Allow
+                Action: s3:GetBucketNotification
+                Resource: arn:aws:s3:::*
+
+        # -----------------------------------------------------------------
+        # DynamoDB — RESERVED, not yet called by any code path. DynamoDB
+        # dependency *health metrics* already work today via
+        # cloudwatch:GetMetricData (AWS/DynamoDB namespace, covered by the
+        # CloudWatchMetricsReadOnly statement above) — these two actions are
+        # for table/stream *metadata* CloudWatch can't provide: confirming a
+        # DYNAMODB_STREAMS dependency's stream is actually enabled (not just
+        # permitted — the same LOW-confidence-until-corroborated principle
+        # IAM-inferred dependencies already follow), and basic table
+        # metadata (billing mode) for a future risk factor. Table/stream
+        # metadata only — no dynamodb:GetItem, Query, Scan, PutItem,
+        # BatchGetItem, or any other action that reads or writes table
+        # *data*, ever.
+        - PolicyName: DynamoDbMetadataReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadTableAndStreamMetadata
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeTable
+                  - dynamodb:DescribeStream
+                  - dynamodb:ListStreams
+                Resource: !Sub arn:aws:dynamodb:*:${AWS::AccountId}:table/*
+
+        # -----------------------------------------------------------------
+        # SQS — spec FR-RES (resilience: a queue's own redrive/DLQ policy,
+        # distinct from the *Lambda function's* DLQ) — one finding per
+        # unique SQS dependency, inbound trigger or outbound call
+        # (resilience/sqs-controls.detector.ts). Queue attributes only — no
+        # sqs:ReceiveMessage/SendMessage/DeleteMessage or any other action
+        # that would read or remove queue *messages*.
+        - PolicyName: SqsAttributesReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadQueueAttributes
+                Effect: Allow
+                Action: sqs:GetQueueAttributes
+                Resource: !Sub arn:aws:sqs:*:${AWS::AccountId}:*
+
+        # -----------------------------------------------------------------
+        # SNS — spec FR-DEP-6 (SNS -> Lambda triggers). The topic is
+        # identified from the function's resource policy (lambda:GetPolicy,
+        # above), then enriched with the specific subscription ARN by
+        # listing the topic's subscriptions (triggers/sns-trigger.resolver.ts).
+        #
+        # RESERVED, not yet called: sns:GetTopicAttributes — for a future
+        # SNS delivery-retry-policy detector, parallel to the existing
+        # SqsControlsDetector/StepFunctionsControlsDetector pattern (no
+        # SnsControlsDetector exists yet; see
+        # ../docs/target-account-role.md's "considered and excluded"
+        # section for why it's included here anyway).
+        - PolicyName: SnsReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadTopicSubscriptionsAndAttributes
+                Effect: Allow
+                Action:
+                  - sns:ListSubscriptionsByTopic
+                  - sns:GetTopicAttributes
+                Resource: !Sub arn:aws:sns:*:${AWS::AccountId}:*
+
+        # -----------------------------------------------------------------
+        # EventBridge — spec FR-DEP-7 (EventBridge -> Lambda triggers). The
+        # rule is identified from the function's resource policy
+        # (lambda:GetPolicy, above), then enriched with the rule's own
+        # schedule/pattern and this function's specific target
+        # configuration — retry policy, DLQ, input transform
+        # (triggers/eventbridge-trigger.resolver.ts). Deliberately NOT
+        # granted: events:ListRules — every rule this tool needs is already
+        # named by the function's own resource policy, so nothing scans the
+        # account's full rule list; see
+        # ../docs/target-account-role.md's "considered and excluded" section.
+        - PolicyName: EventBridgeReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadRuleAndTargets
+                Effect: Allow
+                Action:
+                  - events:DescribeRule
+                  - events:ListTargetsByRule
+                Resource: !Sub arn:aws:events:*:${AWS::AccountId}:rule/*
+
+        # -----------------------------------------------------------------
+        # API Gateway — spec FR-DEP-8 (API Gateway -> Lambda triggers). The
+        # integration is identified from the function's resource policy (the
+        # SourceArn condition API Gateway attaches to a proxy integration —
+        # already encodes API id/stage/method/path, so no further call is
+        # required for basic metadata); the API's friendly name is fetched
+        # where practical (triggers/api-gateway-trigger.resolver.ts).
+        # API Gateway (v1/REST) uses a different IAM action model than every
+        # other service here: read access to any resource under a REST API
+        # is authorized by the single HTTP-method-shaped action
+        # "apigateway:GET" against a "/restapis/..." resource path — there
+        # is no per-operation "apigateway:GetRestApi" action to grant
+        # instead. Scoping the resource to /restapis/* still excludes
+        # apigateway:POST/PUT/DELETE (which this same "GET" action model
+        # would otherwise need separate, and unused, grants for).
+        - PolicyName: ApiGatewayReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadRestApis
+                Effect: Allow
+                Action: apigateway:GET
+                Resource: arn:aws:apigateway:*::/restapis/*
+
+        # -----------------------------------------------------------------
+        # Step Functions — spec FR-RES (resilience: whether a state
+        # machine's own definition uses Retry/Catch on any state) — one
+        # finding per unique Step Functions dependency
+        # (resilience/step-functions-controls.detector.ts). Deliberately NOT
+        # granted: states:ListStateMachines — every state machine ARN this
+        # tool needs already comes from a discovered dependency's own
+        # targetId, so nothing enumerates the account's full state machine
+        # list; see ../docs/target-account-role.md's "considered and
+        # excluded" section.
+        - PolicyName: StepFunctionsReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStateMachineDefinition
+                Effect: Allow
+                Action: states:DescribeStateMachine
+                Resource: !Sub arn:aws:states:*:${AWS::AccountId}:stateMachine:*
+
+        # -----------------------------------------------------------------
+        # Kinesis — RESERVED, not yet called by any code path. Kinesis is
+        # already a recognized dependency target type (a stream referenced
+        # as a Lambda event source mapping is classified from its ARN, which
+        # needs no live API call), but Kinesis dependency *health metrics*
+        # (iterator age, throttling) are explicitly planned and not yet
+        # implemented (see ../docs/architecture.md's status table).
+        # DescribeStreamSummary is the specific action that future health
+        # spec would need — stream metadata only, no
+        # kinesis:GetRecords/GetShardIterator or any other action that would
+        # read stream *data*.
+        - PolicyName: KinesisMetadataReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadStreamSummary
+                Effect: Allow
+                Action: kinesis:DescribeStreamSummary
+                Resource: !Sub arn:aws:kinesis:*:${AWS::AccountId}:stream/*
+
+Outputs:
+  RoleArn:
+    Description: >
+      ARN of the deployed read-only role. Hand this to the analyzer
+      operator to configure as TargetEnvironmentRoleArn on
+      RunAnalysisWorkerFunction in the analyzer's own stack
+      (backend/template.yaml) — see ../docs/infrastructure.md.
+    Value: !GetAtt AnalyzerReadOnlyRole.Arn
+
+  RoleName:
+    Description: Name of the deployed role, for reference in IAM console/CLI.
+    Value: !Ref AnalyzerReadOnlyRole

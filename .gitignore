@@ -1,0 +1,25 @@
+# Dependencies (installed independently in backend/ and frontend/)
+node_modules/
+
+# Build outputs
+dist/
+build/
+.aws-sam/
+
+# Test coverage
+coverage/
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Editor / OS
+.DS_Store
+*.log
+.vscode/*
+!.vscode/extensions.json
+
+# docs
+docs/open-source-readiness.md
