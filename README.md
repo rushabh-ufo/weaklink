@@ -218,3 +218,19 @@ npm test                  # vitest run
 See [`docs/deployment.md`](docs/deployment.md) for the full deployment
 reference (environments, parameters, and why backend/frontend stay on
 separate lifecycles).
+
+## Contributing
+
+Contributions are welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup,
+the checks a pull request must pass, and the easiest places to start. Everyone
+taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Changes are listed in [`CHANGELOG.md`](CHANGELOG.md).
+
+## Security
+
+Please report vulnerabilities privately, as described in
+[`SECURITY.md`](SECURITY.md), and not in public issues.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). See [`NOTICE`](NOTICE).
