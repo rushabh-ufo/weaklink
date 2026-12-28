@@ -122,6 +122,40 @@ describe('start-analysis handler', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  describe('inspectable account check', () => {
+    const ROLE_ARN = 'arn:aws:iam::111122223333:role/weaklink-inspection-dev';
+
+    beforeEach(() => {
+      process.env.TARGET_ENVIRONMENT_ROLE_ARN = ROLE_ARN;
+    });
+
+    it('rejects an account other than the one the inspection role lives in, without creating a job', async () => {
+      const { handler } = await import('../../../src/handlers/start-analysis');
+      const response = await handler(buildEvent({ accountId: '999988887777', regions: ['us-east-1'] }));
+
+      expect(response.statusCode).toBe(400);
+      const body = JSON.parse(response.body);
+      expect(body.code).toBe('ACCOUNT_NOT_INSPECTABLE');
+      expect(body.message).toContain('111122223333');
+      expect(putAnalysisJob).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('accepts the inspection role\'s own account', async () => {
+      const { handler } = await import('../../../src/handlers/start-analysis');
+      const response = await handler(buildEvent({ accountId: '111122223333', regions: ['us-east-1'] }));
+      expect(response.statusCode).toBe(202);
+      expect(putAnalysisJob).toHaveBeenCalled();
+    });
+
+    it('does not apply to demo jobs, which touch no AWS account', async () => {
+      const { handler } = await import('../../../src/handlers/start-analysis');
+      const response = await handler(buildEvent({ options: { demo: true } }));
+      expect(response.statusCode).toBe(202);
+      expect(JSON.parse(response.body).accountId).toBe('123456789012');
+    });
+  });
+
   describe('demo mode', () => {
     it('defaults accountId and regions to the fixed demo identity when omitted', async () => {
       const { handler } = await import('../../../src/handlers/start-analysis');

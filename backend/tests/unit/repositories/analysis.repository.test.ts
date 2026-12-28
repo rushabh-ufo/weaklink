@@ -1,6 +1,6 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
-import { AnalysisRepository } from '../../../src/repositories/analysis.repository';
+import { AnalysisRepository, createDocumentClient } from '../../../src/repositories/analysis.repository';
 import { AnalysisJob, FunctionAnalysisResult } from '../../../src/models/analysis.model';
 import { DependencyGraph } from '../../../src/models/dependency-graph.model';
 import { LambdaFunctionConfig } from '../../../src/models/lambda-function.model';
@@ -334,5 +334,44 @@ describe('AnalysisRepository', () => {
         expect(isKnownCommand).toBe(true);
       }
     });
+  });
+});
+
+// The tests above mock `send`, which skips the document client's
+// marshalling. This one runs it for real and only stops the request before it
+// leaves the process, so it catches marshalling errors such as undefined
+// values in a job's options.
+describe('createDocumentClient marshalling', () => {
+  function capturingClient() {
+    const captured: Array<Record<string, unknown>> = [];
+    const client = createDocumentClient(
+      new DynamoDBClient({ region: 'us-east-1', credentials: { accessKeyId: 'test', secretAccessKey: 'test' } }),
+    );
+    client.middlewareStack.add(
+      () => async (args) => {
+        captured.push(args.input as Record<string, unknown>);
+        return { output: { $metadata: {} } as never, response: {} };
+      },
+      { step: 'build', name: 'captureMarshalledInput' },
+    );
+    return { client, captured };
+  }
+
+  it('stores a job whose options contain undefined fields, dropping them', async () => {
+    const { client, captured } = capturingClient();
+    const repository = new AnalysisRepository(client);
+
+    await expect(
+      repository.putAnalysisJob(
+        job({
+          scope: undefined,
+          options: { demo: true, lookbackDays: undefined, includeUnredactedEnvVars: undefined },
+        }),
+      ),
+    ).resolves.not.toThrow();
+
+    const item = captured[0].Item as Record<string, { M?: Record<string, unknown> }>;
+    expect(item.options.M).toEqual({ demo: { BOOL: true } });
+    expect(item).not.toHaveProperty('scope');
   });
 });

@@ -118,7 +118,15 @@ frontend/
   `services/analysis.service.ts` against the endpoints in
   [`../docs/api-contract.md`](../docs/api-contract.md) — no mock data.
 
-Not yet built: an analysis-submission form (starting a new scan, including a
-demo-mode one, from the UI — today you `POST /analysis` directly; see
-[`../docs/demo-mode.md`](../docs/demo-mode.md) for the demo-mode request
-shape).
+- **New analysis** (dashboard header button): starts an analysis for an
+  account and one or more regions, with an optional function-name prefix,
+  metrics lookback, and opt-in deployment-package scanning. **Demo mode**
+  runs against the built-in 10-function sample instead (see
+  [`../docs/demo-mode.md`](../docs/demo-mode.md)). The dashboard then shows
+  the job's progress, polling `GET /analysis/{id}` every 3 seconds, and
+  loads the results when it finishes. Reloading mid-run picks the progress
+  back up.
+
+The form deliberately doesn't offer `includeUnredactedEnvVars` (see
+[`../SECURITY.md`](../SECURITY.md)) or `enableNarrative` (Bedrock isn't wired
+into the stack yet).

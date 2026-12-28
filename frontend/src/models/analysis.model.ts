@@ -23,9 +23,17 @@ export interface ListAnalysesPage {
   nextCursor?: string;
 }
 
+export const TERMINAL_STATUSES: readonly AnalysisStatus[] = ['COMPLETED', 'PARTIAL', 'FAILED'];
+
+export function isTerminalStatus(status: AnalysisStatus): boolean {
+  return TERMINAL_STATUSES.includes(status);
+}
+
 export interface StartAnalysisRequest {
-  accountId: string;
-  regions: string[];
+  /** Optional only with `options.demo`, which defaults it to the demo account. */
+  accountId?: string;
+  /** Optional only with `options.demo`, which defaults it to the demo region. */
+  regions?: string[];
   scope?: {
     namePrefix?: string;
     tags?: Record<string, string>;
@@ -35,5 +43,7 @@ export interface StartAnalysisRequest {
     lookbackDays?: number;
     includeUnredactedEnvVars?: boolean;
     enableNarrative?: boolean;
+    enableSourceCodeAnalysis?: boolean;
+    demo?: boolean;
   };
 }

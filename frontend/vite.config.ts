@@ -10,5 +10,8 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
+    // Tests must not depend on a developer's local .env (which may point at a
+    // deployed, Cognito-protected stack). Auth tests inject their own config.
+    env: { VITE_AUTH_MODE: 'none', VITE_API_BASE_URL: 'http://127.0.0.1:3000' },
   },
 });

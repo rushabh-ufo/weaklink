@@ -12,6 +12,21 @@ import { loadConfig } from '../config/application-config';
 
 const ACCOUNT_HISTORY_INDEX = 'GSI2';
 
+/**
+ * The document client every repository write goes through. Models use
+ * optional fields freely (`options.lookbackDays`, `scope`, metrics a
+ * function didn't report…), and request validation produces objects like
+ * `{ lookbackDays: undefined, demo: true }`. By default the marshaller
+ * rejects any `undefined` value ("Pass options.removeUndefinedValues=true…"),
+ * which failed every POST /analysis that sent `options`. Dropping them stores
+ * exactly what a missing optional field means.
+ */
+export function createDocumentClient(client: DynamoDBClient = new DynamoDBClient({})): DynamoDBDocumentClient {
+  return DynamoDBDocumentClient.from(client, {
+    marshallOptions: { removeUndefinedValues: true },
+  });
+}
+
 export interface Page<T> {
   items: T[];
   /** Present only when there are more results — pass back as `cursor` to continue. */
@@ -52,7 +67,7 @@ export class AnalysisRepository {
 
   constructor(client?: DynamoDBDocumentClient) {
     this.tableName = loadConfig().tableName;
-    this.client = client ?? DynamoDBDocumentClient.from(new DynamoDBClient({}));
+    this.client = client ?? createDocumentClient();
   }
 
   private static jobKey(accountId: string, analysisId: string) {

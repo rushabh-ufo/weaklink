@@ -3,6 +3,7 @@ import { AnalysisOrchestratorService } from '../services/analysis-orchestrator.s
 import { AnalysisRepository } from '../repositories/analysis.repository';
 import { logger } from '../utils/logger';
 import { recordMetric } from '../utils/metrics';
+import { assertInspectableAccount } from '../utils/inspectable-account';
 import {
   DemoCloudWatchService,
   DemoDependencyDiscoveryService,
@@ -69,6 +70,10 @@ export async function handler(event: RunAnalysisWorkerEvent): Promise<void> {
   }
 
   try {
+    // Backstop for the same check POST /analysis makes, should a job reach
+    // the worker some other way (an older job, a manual invoke). Throwing
+    // here marks the job FAILED below.
+    if (!job.options?.demo) assertInspectableAccount(job.accountId);
     await orchestratorFor(job).runAnalysis(job);
   } catch (error) {
     // runAnalysis already catches and records every per-function and

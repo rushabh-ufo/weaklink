@@ -74,6 +74,33 @@ describe('run-analysis-worker handler', () => {
     await expect(handler({ analysisId: 'analysis-1', accountId: '123456789012' })).resolves.toBeUndefined();
   });
 
+  describe('inspectable account check', () => {
+    afterEach(() => {
+      delete process.env.TARGET_ENVIRONMENT_ROLE_ARN;
+    });
+
+    it('fails a job for another account instead of scanning the inspection role\'s account under its label', async () => {
+      process.env.TARGET_ENVIRONMENT_ROLE_ARN = 'arn:aws:iam::111122223333:role/weaklink-inspection-dev';
+      getAnalysisJob.mockResolvedValue(job({ accountId: '999988887777' }));
+
+      await handler({ analysisId: 'analysis-1', accountId: '999988887777' });
+
+      expect(runAnalysis).not.toHaveBeenCalled();
+      expect(putAnalysisJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'FAILED' }));
+    });
+
+    it('still runs a demo job labelled with another account', async () => {
+      process.env.TARGET_ENVIRONMENT_ROLE_ARN = 'arn:aws:iam::111122223333:role/weaklink-inspection-dev';
+      const demoJob = job({ options: { demo: true } });
+      getAnalysisJob.mockResolvedValue(demoJob);
+      runAnalysis.mockResolvedValue({ ...demoJob, status: 'COMPLETED' });
+
+      await handler({ analysisId: 'analysis-1', accountId: '123456789012' });
+
+      expect(runAnalysis).toHaveBeenCalledWith(demoJob);
+    });
+  });
+
   describe('demo mode', () => {
     it('constructs one real orchestrator (repository only) and one demo orchestrator (demo services) at module load', async () => {
       // clearMocks (jest.config.js) wipes mock.calls before this test even

@@ -301,6 +301,11 @@ Resources:
       Environment:
         Variables:
           RUN_ANALYSIS_WORKER_FUNCTION_NAME: !Ref RunAnalysisWorkerFunction
+          # Read only to learn which account the worker can inspect, so a
+          # request naming any other account is rejected up front
+          # (src/utils/inspectable-account.ts). This function has no
+          # permission to assume the role.
+          TARGET_ENVIRONMENT_ROLE_ARN: !GetAtt TargetEnvironmentInspectionRole.Arn
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AnalysisTable
@@ -343,10 +348,10 @@ Resources:
   # target account, never touch this application's own data store.
   #
   # RunAnalysisWorkerExecutionRole is given an explicit RoleName so
-  # TargetEnvironmentInspectionRole's trust policy can name it directly
-  # (a fixed ARN string built from that name, not !GetAtt) — !GetAtt in both
-  # directions would make CloudFormation reject the template as a circular
-  # dependency between the two roles.
+  # TargetEnvironmentInspectionRole's trust policy can name it in an
+  # aws:PrincipalArn condition (a fixed ARN string built from that name, not
+  # !GetAtt). !GetAtt in both directions would make CloudFormation reject
+  # the template as a circular dependency between the two roles.
   # ---------------------------------------------------------------------------
   RunAnalysisWorkerExecutionRole:
     Type: AWS::IAM::Role
@@ -421,15 +426,27 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub weaklink-inspection-${Stage}
-      # Trusts RunAnalysisWorkerExecutionRole by its fixed name (see comment
-      # above) — not !GetAtt, to avoid a circular resource dependency.
+      # Only RunAnalysisWorkerExecutionRole may assume this role. The
+      # principal is the account and the aws:PrincipalArn condition names
+      # the worker role, rather than putting the worker role's ARN in
+      # Principal. IAM rejects a role ARN in Principal unless that role
+      # already exists, and nothing makes CloudFormation create the worker
+      # role first (a !GetAtt here would be a circular dependency, see
+      # above). The account principal always exists, so creation order
+      # doesn't matter. The worker's own policy still lets it assume only
+      # this role, and no other principal in the account matches the
+      # condition. Unlike a role ARN principal, this also survives the
+      # worker role being deleted and recreated.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
             Principal:
-              AWS: !Sub arn:aws:iam::${AWS::AccountId}:role/weaklink-worker-exec-${Stage}
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
             Action: sts:AssumeRole
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Sub arn:aws:iam::${AWS::AccountId}:role/weaklink-worker-exec-${Stage}
       # Read-only discovery/metrics/resilience-detection permissions — the
       # same action set as the standalone customer-deployable role
       # (target-account-role.yaml), kept in lock-step with it; see that

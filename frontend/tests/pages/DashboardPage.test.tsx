@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DashboardPage } from '../../src/pages/DashboardPage';
@@ -7,9 +7,13 @@ import { FunctionSummary } from '../../src/models/function.model';
 
 const getLatestAnalysis = vi.fn();
 const getFunctions = vi.fn();
+const startAnalysis = vi.fn();
+const getAnalysis = vi.fn();
 vi.mock('../../src/services/analysis.service', () => ({
   getLatestAnalysis: (...args: unknown[]) => getLatestAnalysis(...args),
   getFunctions: (...args: unknown[]) => getFunctions(...args),
+  startAnalysis: (...args: unknown[]) => startAnalysis(...args),
+  getAnalysis: (...args: unknown[]) => getAnalysis(...args),
 }));
 vi.mock('../../src/services/health.service', () => ({
   getHealth: () => Promise.resolve({ status: 'ok' }),
@@ -49,6 +53,8 @@ beforeEach(() => {
   localStorage.clear();
   getLatestAnalysis.mockReset();
   getFunctions.mockReset();
+  startAnalysis.mockReset();
+  getAnalysis.mockReset();
 });
 
 afterEach(() => {
@@ -90,5 +96,47 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText(/No analysis has been run yet/)).toBeInTheDocument();
     expect(getFunctions).not.toHaveBeenCalled();
+  });
+
+  it('runs a demo analysis from the UI, shows progress, then the results', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      getLatestAnalysis.mockResolvedValue(undefined);
+      startAnalysis.mockResolvedValue(analysis({ status: 'PENDING', totalFunctions: 0, completedCount: 0 }));
+      getAnalysis
+        .mockResolvedValueOnce(analysis({ status: 'RUNNING', totalFunctions: 2, completedCount: 1 }))
+        .mockResolvedValueOnce(analysis({ status: 'COMPLETED' }));
+      getFunctions.mockResolvedValue({ items: FUNCTIONS });
+
+      render(
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'New analysis' }));
+      fireEvent.click(screen.getByLabelText(/Demo mode/));
+      fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
+
+      expect(await screen.findByText(/Analysis queued/)).toBeInTheDocument();
+      expect(startAnalysis).toHaveBeenCalledWith({ options: { demo: true } });
+      // The dashboard switches to the analysis's account (the demo account here).
+      expect(screen.getByPlaceholderText('123456789012')).toHaveValue('123456789012');
+      expect(getFunctions).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(await screen.findByText(/1 of 2 done/)).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(await screen.findByText('checkout-fn')).toBeInTheDocument();
+      expect(getFunctions).toHaveBeenCalledWith('analysis-1');
+      expect(screen.queryByText(/Analysis queued|done/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -8,6 +8,7 @@ import { loadConfig } from '../config/application-config';
 import { logger } from '../utils/logger';
 import { recordMetric } from '../utils/metrics';
 import { DEMO_ACCOUNT_ID, DEMO_REGION } from '../demo/demo-fixtures';
+import { assertInspectableAccount } from '../utils/inspectable-account';
 import {
   parseJsonBody,
   parseOptionalBoolean,
@@ -125,6 +126,10 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     // the caller supplies them explicitly, even in demo mode.
     const accountId = isDemo && body.accountId === undefined ? DEMO_ACCOUNT_ID : requireAccountId(body.accountId);
     const regions = isDemo && body.regions === undefined ? [DEMO_REGION] : requireRegions(body.regions);
+    // A real scan always runs against the inspection role's account, so any
+    // other accountId would only mislabel the results. Demo jobs touch no
+    // AWS account and keep whatever label they're given.
+    if (!isDemo) assertInspectableAccount(accountId);
     const scope = validateScope(body.scope);
 
     const now = new Date().toISOString();

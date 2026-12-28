@@ -101,6 +101,17 @@ request body. See [`demo-mode.md`](demo-mode.md).
 **400 Bad Request** — missing/empty `accountId`/`regions`, an invalid AWS
 region in `regions`, or invalid JSON body.
 
+**400 `ACCOUNT_NOT_INSPECTABLE`** — `accountId` isn't the account this
+deployment can inspect (the account that owns its inspection role). Until
+multi-account support exists, every real scan runs against that one
+account, so any other `accountId` would only mislabel the results. Demo
+jobs (`options.demo: true`) aren't checked. The message names the account
+that is supported:
+
+```json
+{ "code": "ACCOUNT_NOT_INSPECTABLE", "message": "This deployment can only analyze AWS account 111122223333, not 999988887777. Analyzing other accounts is not supported yet." }
+```
+
 ---
 
 ## GET /analysis

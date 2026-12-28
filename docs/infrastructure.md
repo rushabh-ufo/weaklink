@@ -124,9 +124,16 @@ rejects outright. The fix: `RunAnalysisWorkerExecutionRole` is given an
 explicit, predictable `RoleName`
 (`weaklink-worker-exec-${Stage}`), and
 `TargetEnvironmentInspectionRole`'s trust policy references it as a plain
-`!Sub` ARN string built from that name — not `!GetAtt` — so CloudFormation
-can create `TargetEnvironmentInspectionRole` first without waiting on
-`RunAnalysisWorkerExecutionRole` to exist.
+`!Sub` ARN string built from that name, not `!GetAtt`.
+
+That ARN goes in an `aws:PrincipalArn` condition, not in `Principal`. The
+`Principal` is the account (`arn:aws:iam::<account>:root`). IAM rejects a
+trust policy that names a role in `Principal` before that role exists. With
+no dependency between the two roles, CloudFormation may create the
+inspection role first, and the first deploy then fails with "Invalid
+principal in policy". The account principal always exists, so creation
+order doesn't matter. Only the worker role matches the condition, and the
+worker's own policy still allows `sts:AssumeRole` on this one role only.
 
 Explicit `RoleName`s mean deploying this template requires
 `CAPABILITY_NAMED_IAM` (not just `CAPABILITY_IAM`) — already set in
