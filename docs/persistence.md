@@ -1,6 +1,6 @@
 # DynamoDB persistence — design & implementation
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §6.1 ("DynamoDB — single table,
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §6.1 ("DynamoDB — single table,
 on-demand capacity"). Related references:
 [`analysis-orchestration.md`](analysis-orchestration.md) (what writes this
 data), [`api-contract.md`](api-contract.md) (what reads it, over HTTP).
@@ -70,7 +70,7 @@ millisecond; it plays no role in the ordering itself.
 
 `GSI1` is declared on the table (`gsi1pk`/`gsi1sk`) but not yet used by any
 code — reserved for a future "top-N riskiest functions across a scan" view
-(DESIGN.md §6.1: `gsi1pk=SCAN#<scanId>`, `gsi1sk=TIER#<tier>#SCORE#<score>`),
+(design/DESIGN.md §6.1: `gsi1pk=SCAN#<scanId>`, `gsi1sk=TIER#<tier>#SCORE#<score>`),
 a different access pattern from any of the four below. Not built until
 something actually needs it.
 

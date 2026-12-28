@@ -11,7 +11,7 @@ import { RequestValidationError } from './request-validation';
  * Until multi-account support exists, the `accountId` on an analysis is
  * only a label: every scan runs against this account, whatever ID the
  * request names. Checking the two match keeps a scan from being saved and
- * shown under the wrong account. See docs/authentication.md and DESIGN.md §13.
+ * shown under the wrong account. See docs/authentication.md and docs/design/DESIGN.md §13.
  */
 export function inspectableAccountId(): string | undefined {
   const roleArn = loadConfig().targetEnvironmentRoleArn;

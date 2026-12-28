@@ -1,6 +1,6 @@
 # Analysis workflow orchestration — design & implementation
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §5 ("Risk analysis pipeline") and
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §5 ("Risk analysis pipeline") and
 §5.1 ("Scan-level aggregation"). Related references:
 [`risk-scoring.md`](risk-scoring.md), [`ai-risk-analysis.md`](ai-risk-analysis.md),
 [`dependency-discovery.md`](dependency-discovery.md),
@@ -10,7 +10,7 @@ metrics this workflow emits).
 **Status:** implemented — `AnalysisOrchestratorService`
 (`backend/src/services/analysis-orchestrator.service.ts`); comprehensive unit
 tests in `backend/tests/unit/services/analysis-orchestrator.service.test.ts`.
-In the target architecture (DESIGN.md §1) this workflow runs inside a Step
+In the target architecture (design/DESIGN.md §1) this workflow runs inside a Step
 Functions Distributed Map, one execution per function; this service's
 in-process, bounded-concurrency loop is a stand-in until that orchestration
 exists, and is written so the per-function pipeline it runs
@@ -69,7 +69,7 @@ workflow for one analysis:
    nothing left to analyze at all.
 3. For every function discovered in every region, with a bounded concurrency
    (`functionConcurrency`, default 5, mirroring `LambdaDiscoveryService`'s
-   own bound), the same per-function pipeline as DESIGN.md §5:
+   own bound), the same per-function pipeline as design/DESIGN.md §5:
    - Discover triggers and downstream dependencies (`DependencyDiscoveryService`).
    - Retrieve Lambda metrics (`CloudWatchService`).
    - Retrieve dependency metrics (`DependencyHealthService`).
@@ -83,7 +83,7 @@ workflow for one analysis:
 4. Builds the account-wide dependency graph — spanning every region the job
    covered — from every function's discovered dependencies and (where
    available) risk tier, and stores it (`AnalysisRepository.putDependencyGraph`)
-   — DESIGN.md §5.1's Aggregate + Rollup step.
+   — design/DESIGN.md §5.1's Aggregate + Rollup step.
 5. Finalizes the job: `status` becomes `COMPLETED` (no function or region
    failures), `PARTIAL` (some functions failed, or at least one region's
    discovery failed, but at least one function still succeeded), or `FAILED`

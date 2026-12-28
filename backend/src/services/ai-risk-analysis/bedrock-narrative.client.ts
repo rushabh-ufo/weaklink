@@ -19,7 +19,7 @@ const DEFAULT_TEMPERATURE = 0.2;
  * Calls one pinned Bedrock model (an Anthropic Claude model, using the
  * Messages API request/response shape Bedrock exposes for that model
  * family) with a system + user prompt and returns the raw text content.
- * Per DESIGN.md §8, only this client holds `bedrock:InvokeModel`
+ * Per docs/design/DESIGN.md §8, only this client holds `bedrock:InvokeModel`
  * permissions in the deployed system, scoped to one pinned model ARN.
  */
 export class BedrockNarrativeClient implements NarrativeModelClient {

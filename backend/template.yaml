@@ -240,7 +240,7 @@ Resources:
           KeyType: RANGE
       GlobalSecondaryIndexes:
         # Reserved for a future "top-N riskiest functions in a scan" view
-        # (DESIGN.md §6.1's GSI1: gsi1pk=SCAN#<scanId>, gsi1sk=TIER#<tier>#SCORE#<score>).
+        # (docs/design/DESIGN.md §6.1's GSI1: gsi1pk=SCAN#<scanId>, gsi1sk=TIER#<tier>#SCORE#<score>).
         # Not yet written to or queried by any code — see docs/persistence.md.
         - IndexName: GSI1
           KeySchema:
@@ -333,7 +333,7 @@ Resources:
   # (DynamoDB persistence, CloudWatch Logs) can never be exercised by the
   # same credentials that inspect the AWS account being analyzed, and vice
   # versa. See docs/infrastructure.md for the full rationale; this is the
-  # single-account interim shape of DESIGN.md §10's target two-account model
+  # single-account interim shape of docs/design/DESIGN.md §10's target two-account model
   # (tooling account vs. a customer-deployed read-only role reached via
   # sts:AssumeRole) — same separation, same action set, not yet cross-account.
   #
@@ -575,7 +575,7 @@ Resources:
   # StartAnalysisFunction (Lambda `Event` invocation) to actually run
   # AnalysisOrchestratorService.runAnalysis outside the API handler's own
   # short timeout budget. A stand-in for the target Step Functions
-  # Distributed Map orchestration (DESIGN.md §1) — see
+  # Distributed Map orchestration (docs/design/DESIGN.md §1) — see
   # docs/analysis-orchestration.md. Longer timeout/more memory than the API
   # handlers: it runs the full per-function pipeline (dependency discovery,
   # metrics, risk scoring, AI recommendations) for every discovered function.

@@ -44,7 +44,7 @@ export interface ListAnalysisJobsOptions {
  * Data access for one analysis: the `AnalysisJob` record plus, once
  * `AnalysisOrchestratorService` has run, each function's
  * `FunctionAnalysisResult` (Lambda metadata, dependencies, metrics, risk
- * score, and AI recommendations, all together — DESIGN.md §6.1's rationale
+ * score, and AI recommendations, all together — docs/design/DESIGN.md §6.1's rationale
  * for one item per function: everything a "function detail" read needs is
  * co-located, so that read is a single `GetItem`) and the account-wide
  * `DependencyGraph`.

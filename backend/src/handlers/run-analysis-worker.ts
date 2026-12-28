@@ -48,7 +48,7 @@ function orchestratorFor(job: AnalysisJob): AnalysisOrchestratorService {
  * failure is only ever logged.
  *
  * A stand-in for the target Step Functions Distributed Map orchestration
- * (DESIGN.md §1): `start-analysis` only needs "something" to receive the job
+ * (docs/design/DESIGN.md §1): `start-analysis` only needs "something" to receive the job
  * and run it, so swapping this for a state machine execution later doesn't
  * change that handler's contract.
  *

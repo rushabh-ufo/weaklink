@@ -1,7 +1,7 @@
 # Dependency Discovery — reference
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §4 ("Dependency discovery flow") and
-[`../SPECIFICATION.md`](../SPECIFICATION.md) FR-DEP-1..8.
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §4 ("Dependency discovery flow") and
+[`design/SPECIFICATION.md`](design/SPECIFICATION.md) FR-DEP-1..8.
 
 ## Summary
 

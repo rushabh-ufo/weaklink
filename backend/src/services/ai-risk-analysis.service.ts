@@ -16,7 +16,7 @@ import { NarrativeModelClient } from './ai-risk-analysis/bedrock-narrative.clien
 export type { NarrativeModelClient } from './ai-risk-analysis/bedrock-narrative.client';
 
 /**
- * The AI-assisted risk-analysis component (DESIGN.md §8 "Narrative
+ * The AI-assisted risk-analysis component (docs/design/DESIGN.md §8 "Narrative
  * Generator"). Takes the already-final output of `RiskEngineService` —
  * `overallRiskScore`, `riskLevel`, and `factorBreakdown` are locked before
  * this runs and are never recomputed here, only echoed and explained — and
@@ -34,7 +34,7 @@ export type { NarrativeModelClient } from './ai-risk-analysis/bedrock-narrative.
  * rule-based analysis grounded in the same inputs
  * (`ai-risk-analysis-template.generator.ts`). Enrichment only, never a
  * dependency of the scan succeeding — the scan is never blocked or failed
- * by this step (spec FR-OPS-4, DESIGN.md §8's fallback rule).
+ * by this step (spec FR-OPS-4, docs/design/DESIGN.md §8's fallback rule).
  */
 export class AiRiskAnalysisService {
   constructor(

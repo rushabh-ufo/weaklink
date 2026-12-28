@@ -1,8 +1,22 @@
-# Weaklink — Project Specification
+# Weaklink — Product Requirements
 
-**Status:** Draft v1.0
-**Document owner:** rushabh_ufo@yahoo.com
-**Last updated:** 2026-09-02
+**Design:** [DESIGN.md](DESIGN.md)
+
+> **These are the original requirements, written before the build.** They
+> describe Weaklink as a command-line batch tool. It became a self-hosted
+> web application (an API, a dashboard and an asynchronous worker deployed
+> into the owner's AWS account), so a few requirements read differently
+> today:
+>
+> | Requirement | Today |
+> |---|---|
+> | FR-OPS-1: an on-demand CLI batch process | A REST API and dashboard that start asynchronous analysis jobs ([`api-contract.md`](../api-contract.md)) |
+> | §1.4, A-3: one account and one region per run | One analysis can cover several regions of one account. Multi-account is still out of scope |
+> | C-7: no hosted database or backend | Results are stored in a DynamoDB table in the deployer's own account |
+> | FR-OUT-3 (JSON/HTML/CSV export), FR-GRAPH-2 (DOT export), §2.2 trend comparison | Not built yet. Results and the graph are available as JSON through the API and in the dashboard |
+> | §3.6: rule-based recommendations | Produced by the AI risk-analysis layer with a deterministic template fallback ([`ai-risk-analysis.md`](../ai-risk-analysis.md)) |
+>
+> For what exists today, see [`../architecture.md`](../architecture.md).
 
 ---
 
@@ -151,7 +165,7 @@ For every discovered function, the system shall fetch and record:
 - **NFR-SCALE-1**: The system's discovery and analysis steps shall use paginated APIs correctly and shall not assume the full function list fits in a single API response.
 - **NFR-REL-1**: A failure to retrieve one data type for one function (e.g., metrics unavailable) shall degrade that function's analysis (documented as reduced-confidence) rather than aborting the entire run.
 - **NFR-SEC-1 (Environment variable redaction)**: Environment variable values whose keys match common secret-like patterns (e.g., `*_SECRET`, `*_TOKEN`, `*_PASSWORD`, `*_KEY`, `API_KEY`, etc.) shall be redacted/masked in all stored output and reports by default, with an explicit opt-in flag required to include raw values.
-- **NFR-SEC-2**: The system shall require only read-only IAM permissions (e.g., `lambda:Get*`, `lambda:List*`, `cloudwatch:GetMetricData`, `cloudwatch:ListMetrics`, `iam:GetPolicy*`, `iam:ListAttachedRolePolicies`, `iam:GetRole`, `s3:GetBucketNotification`, `sqs:GetQueueAttributes`, `sns:GetTopicAttributes`, `events:ListRules`/`ListTargetsByRule`, `states:DescribeStateMachine`, `apigateway:GET`, `kinesis:DescribeStream*`, etc.). The exact minimal IAM policy shall be published as a deliverable.
+- **NFR-SEC-2**: The system shall require only read-only IAM permissions (e.g., `lambda:Get*`, `lambda:List*`, `cloudwatch:GetMetricData`, `cloudwatch:ListMetrics`, `iam:GetPolicy*`, `iam:ListAttachedRolePolicies`, `iam:GetRole`, `s3:GetBucketNotification`, `sqs:GetQueueAttributes`, `sns:GetTopicAttributes`, `events:ListRules`/`ListTargetsByRule`, `states:DescribeStateMachine`, `apigateway:GET`, `kinesis:DescribeStream*`, etc.). The exact minimal IAM policy shall be published with the tool.
 - **NFR-SEC-3**: No AWS credentials shall be persisted by the tool beyond the lifetime of a single run (no credential caching to disk).
 - **NFR-SEC-4**: All outbound calls shall be to AWS APIs only, using the standard AWS SDK credential chain; the tool shall not transmit account data to any third-party endpoint.
 - **NFR-AUDIT-1**: Every risk score shall be traceable back to the specific raw configuration/metric values that produced it (no "black box" scoring).
@@ -237,10 +251,10 @@ Acceptance is organized by the functional area it verifies (traceable to §3).
 
 ---
 
-## 8. Open questions (to resolve before/at design stage)
+## 8. Open questions (at the time of writing)
 
-1. What are the exact default risk-scoring weights and tier thresholds, and who owns approving changes to the scoring model over time?
+1. What are the exact default risk-scoring weights and tier thresholds, and how should changes to the scoring model be reviewed over time?
 2. Should historical trend comparison (run-over-run diffing) be in v1 scope, or deferred? (Currently deferred per C-7/§1.4.)
-3. What output format is the primary deliverable for the intended audience — is an HTML report with embedded graph visualization sufficient, or is integration with an existing dashboard/BI tool required?
+3. What output format matters most for the intended audience — is an HTML report with embedded graph visualization sufficient, or is integration with an existing dashboard/BI tool required?
 4. Is multi-region-in-one-run (not just multi-run) a near-term requirement, given many organizations run Lambda in 2+ regions?
 5. What is the expected deployment model — local CLI, container image, scheduled Lambda-based self-analysis, or CI job? This affects packaging but not the functional scope above.

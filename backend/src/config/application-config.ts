@@ -12,7 +12,7 @@ export interface ApplicationConfig {
   maxSourceCodeAnalysisDurationMs: number;
   /**
    * The one pinned Bedrock model ARN/ID the Narrative Generator is allowed
-   * to call (DESIGN.md §8). Undefined means AI narrative generation is
+   * to call (docs/design/DESIGN.md §8). Undefined means AI narrative generation is
    * unavailable and `AiRiskAnalysisService` always falls back to its
    * deterministic template — a valid, fully-functional configuration, not
    * an error (spec: the tool is fully explainable without Bedrock).

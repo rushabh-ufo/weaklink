@@ -95,7 +95,7 @@ interface RegionServices {
 }
 
 /**
- * Runs the full analysis workflow for one `AnalysisJob` (DESIGN.md §5 "Risk
+ * Runs the full analysis workflow for one `AnalysisJob` (docs/design/DESIGN.md §5 "Risk
  * analysis pipeline", §5.1 "Aggregate + Rollup"): discovers the account's
  * Lambda functions, then for each one — triggers/dependencies, Lambda
  * metrics, dependency metrics, resilience controls, the deterministic risk
@@ -111,7 +111,7 @@ interface RegionServices {
  * without a function list there is nothing left to analyze.
  *
  * Not yet wired into a handler — see docs/architecture.md. In the target
- * architecture (DESIGN.md §1) this runs inside a Step Functions Distributed
+ * architecture (docs/design/DESIGN.md §1) this runs inside a Step Functions Distributed
  * Map, one execution per function; `functionConcurrency` here is a stand-in
  * bound on parallel AWS API calls until that orchestration exists.
  */
@@ -444,7 +444,7 @@ export class AnalysisOrchestratorService {
   /**
    * Built once, after every function's dependencies (and, where the
    * function was successfully risk-scored, its risk tier) are known —
-   * matching DESIGN.md §5.1's Aggregate + Rollup step, and the graph shape
+   * matching docs/design/DESIGN.md §5.1's Aggregate + Rollup step, and the graph shape
    * in docs/api-contract.md: one node per analyzed function, one node per
    * distinct dependency target, one edge per `DependencyRecord`.
    *

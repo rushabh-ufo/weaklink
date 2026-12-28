@@ -1,8 +1,10 @@
 # Weaklink
 
 Identifies AWS Lambda functions at high operational risk because of their
-dependencies on other AWS services, and explains why. Full requirements and
-design: [`SPECIFICATION.md`](SPECIFICATION.md), [`DESIGN.md`](DESIGN.md).
+dependencies on other AWS services, and explains why. For how it works
+today, start with [`docs/architecture.md`](docs/architecture.md). The
+original requirements and target design are in
+[`docs/design/`](docs/design/).
 
 ## This repository contains two independent applications
 
@@ -115,9 +117,12 @@ weaklink/
 │   ├── target-account-role.md    read-only analyzer IAM role reference
 │   ├── observability.md          structured logs & CloudWatch metrics reference
 │   ├── demo-mode.md              demo mode (no AWS account needed) reference
-│   └── deployment.md             backend vs. frontend deployment steps
-├── SPECIFICATION.md    approved product requirements
-├── DESIGN.md            full technical system design
+│   ├── deployment.md             backend vs. frontend deployment steps
+│   └── design/
+│       ├── SPECIFICATION.md      original product requirements
+│       └── DESIGN.md             target system design (differs from the build in places)
+├── CONTRIBUTING.md / CODE_OF_CONDUCT.md / SECURITY.md / CHANGELOG.md
+├── LICENSE / NOTICE              Apache-2.0
 └── .gitignore
 ```
 

@@ -29,7 +29,7 @@ Parameters:
     Type: String
     Description: >
       Shared secret required in the AssumeRole call's ExternalId, alongside
-      TrustedPrincipalArn — confused-deputy protection (DESIGN.md §10),
+      TrustedPrincipalArn — confused-deputy protection (docs/design/DESIGN.md §10),
       since IAM role trust alone doesn't prevent the trusted principal's
       *other* callers from assuming this role on the account's behalf.
       Generate a random value per target account and share it with the
@@ -48,7 +48,7 @@ Parameters:
     MinValue: 3600
     MaxValue: 43200
     Description: >
-      Longest an assumed session may last (DESIGN.md §10: "session duration
+      Longest an assumed session may last (docs/design/DESIGN.md §10: "session duration
       minimized"). 3600 (one hour, the AWS::IAM::Role minimum) is enough for
       one analysis run.
 

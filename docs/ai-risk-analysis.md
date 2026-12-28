@@ -1,6 +1,6 @@
 # AI risk-analysis component — design & implementation
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §8 ("Amazon Bedrock — optional
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §8 ("Amazon Bedrock — optional
 AI-enriched recommendations"). Full deterministic scoring reference:
 [`risk-scoring.md`](risk-scoring.md).
 
@@ -123,7 +123,7 @@ see". It never trusts the raw response:
    computed via `classifyRiskTier` against each factor's own share of its
    max contribution) purely from the given inputs, with no model call at
    all. `narrativeSource: 'template' | 'bedrock'` on the result always says
-   which path produced it (matches DESIGN.md §8's `narrativeSource` field
+   which path produced it (matches design/DESIGN.md §8's `narrativeSource` field
    and spec FR-OPS-4's partial-failure-isolation rule).
 5. **No secrets or raw AWS payloads reach the model.** The prompt built by
    `ai-risk-analysis-prompt.builder.ts` includes only the same structured,
@@ -147,7 +147,7 @@ see". It never trusts the raw response:
 ## Configuration
 
 `ApplicationConfig.bedrockModelId` (env `BEDROCK_MODEL_ID`) is the one pinned
-model ID/ARN the `Narrative Generator` Lambda is allowed to call (DESIGN.md
+model ID/ARN the `Narrative Generator` Lambda is allowed to call (design/DESIGN.md
 §8). It is optional — undefined is a valid, fully-functional configuration
 that means `AiRiskAnalysisService` should be constructed with no
 `NarrativeModelClient`, always producing the deterministic template

@@ -1,6 +1,6 @@
 # Target-account read-only analyzer role
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §10.1 ("Target account: read-only
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §10.1 ("Target account: read-only
 analysis role"). Related references: [`infrastructure.md`](infrastructure.md)
 (the tooling-account side — `RunAnalysisWorkerExecutionRole` /
 `TargetEnvironmentInspectionRole`), [`dependency-discovery.md`](dependency-discovery.md)
@@ -147,13 +147,13 @@ never a whole account, an OU, or `*`) **and** requires a matching
 isn't sufficient: if the analyzer service assumes roles for many customers,
 IAM trust alone can't stop *that* principal from being tricked into
 assuming customer B's role while acting on behalf of customer A (the
-"confused deputy" problem — DESIGN.md §10). A per-target-account
+"confused deputy" problem — design/DESIGN.md §10). A per-target-account
 `ExternalId`, generated once and shared with the analyzer operator
 out-of-band, closes that gap: the analyzer only ever calls `AssumeRole` with
 the specific `ExternalId` it was configured with for that one account.
 
 `MaxSessionDuration` defaults to 3600 seconds (one hour, the
-`AWS::IAM::Role` minimum) — DESIGN.md §10's "session duration minimized";
+`AWS::IAM::Role` minimum) — design/DESIGN.md §10's "session duration minimized";
 one hour comfortably covers a single analysis run without leaving a
 long-lived credential window open.
 
@@ -170,7 +170,7 @@ aws cloudformation deploy \
 ```
 
 Deployed once per account being analyzed (directly, or — for onboarding many
-accounts at once — as a CloudFormation StackSet, per DESIGN.md §10.1). The
+accounts at once — as a CloudFormation StackSet, per design/DESIGN.md §10.1). The
 stack's `RoleArn` output is what the analyzer operator configures as
 `TargetEnvironmentRoleArn` when deploying `backend/template.yaml` for that
 account (today: the same account; see

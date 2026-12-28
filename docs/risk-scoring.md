@@ -1,7 +1,7 @@
 # Risk Scoring — algorithm design & implementation
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §5 ("Risk analysis pipeline") and
-[`../SPECIFICATION.md`](../SPECIFICATION.md) FR-RISK-1..5, FR-REC-1..3.
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §5 ("Risk analysis pipeline") and
+[`design/SPECIFICATION.md`](design/SPECIFICATION.md) FR-RISK-1..5, FR-REC-1..3.
 
 **Status:** fully designed, encoded as a versioned, machine-readable
 configuration (`backend/src/config/risk-scoring-model.ts`, schema in
@@ -20,7 +20,7 @@ dedicated LOW/MEDIUM/HIGH/CRITICAL end-to-end scenarios
    `FunctionMetricsSummary`, `DependencyHealthSnapshot[]`, `ResilienceAssessment`)
    run through arithmetic and table lookups. No step in this computation may
    call a model — an LLM is never involved in producing the number (see
-   `DESIGN.md` §8: any future Bedrock usage only rephrases an *already-final*
+   `design/DESIGN.md` §8: any future Bedrock usage only rephrases an *already-final*
    score into narrative text, never computes or adjusts it).
 2. **Additive, capped, per-factor.** The score is the sum of 12 independently
    computed factor contributions, each capped at its own maximum, with the

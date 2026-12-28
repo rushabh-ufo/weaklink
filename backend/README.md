@@ -265,7 +265,7 @@ about its own operation (analysis started/completed/failed, functions and
 dependencies analyzed, AWS API errors, AI analysis failures, duration) — see
 [`../docs/observability.md`](../docs/observability.md).
 
-The one piece of `DESIGN.md`'s pipeline still not implemented is the
+The one piece of `docs/design/DESIGN.md`'s pipeline still not implemented is the
 separate deterministic `RecommendationService` — superseded in practice by
 `AiRiskAnalysisService`'s own template-based fallback, which already covers
 the same ground. See [`../docs/architecture.md`](../docs/architecture.md)'s

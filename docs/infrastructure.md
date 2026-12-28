@@ -1,6 +1,6 @@
 # Infrastructure — AWS SAM stack
 
-Full design: [`../DESIGN.md`](../DESIGN.md) §10 ("IAM permissions"). Related
+Full design: [`design/DESIGN.md`](design/DESIGN.md) §10 ("IAM permissions"). Related
 references: [`architecture.md`](architecture.md) (how this fits the two
 applications), [`persistence.md`](persistence.md) (the DynamoDB table this
 stack provisions), [`analysis-orchestration.md`](analysis-orchestration.md)
@@ -95,7 +95,7 @@ the same "explainable without extra config" fallback pattern
 
 ### Why two roles in the *same* account today, and what changes later
 
-[`DESIGN.md`](../DESIGN.md) §10's target architecture assumes the account
+[`design/DESIGN.md`](design/DESIGN.md) §10's target architecture assumes the account
 being analyzed is a genuinely separate, customer-owned account, reached via
 `sts:AssumeRole` with an `ExternalId` condition into a role *that account*
 deploys (§10.1) — full cross-account support (§13). That's explicitly not
@@ -207,7 +207,7 @@ first-time interactive deploy that writes its own answers back into
   (see [`target-account-role.md`](target-account-role.md)) is already the
   standalone template such a role would be deployed from — what's missing
   is only the operational wiring (per-account `ExternalId` storage/rotation,
-  a StackSet for onboarding many accounts at once, per DESIGN.md §10.1/§13).
+  a StackSet for onboarding many accounts at once, per design/DESIGN.md §10.1/§13).
 - **Step Functions orchestration** — `RunAnalysisWorkerFunction`'s
   in-process concurrency bound is a stand-in (see
   [`analysis-orchestration.md`](analysis-orchestration.md)); replacing it
