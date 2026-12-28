@@ -3,6 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "description": "Backend for Weaklink (Node.js 22 + TypeScript + AWS SAM). Independent from the frontend application.",
+  "license": "Apache-2.0",
+  "author": "Rushabh Trivedi",
+  "homepage": "https://github.com/rushabh-ufo/weaklink#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rushabh-ufo/weaklink.git",
+    "directory": "backend"
+  },
+  "bugs": {
+    "url": "https://github.com/rushabh-ufo/weaklink/issues"
+  },
   "engines": {
     "node": ">=22.0.0"
   },

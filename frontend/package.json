@@ -4,6 +4,17 @@
   "private": true,
   "type": "module",
   "description": "Standalone React + TypeScript frontend for Weaklink. Independent from the backend application; communicates with it only over HTTP REST.",
+  "license": "Apache-2.0",
+  "author": "Rushabh Trivedi",
+  "homepage": "https://github.com/rushabh-ufo/weaklink#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rushabh-ufo/weaklink.git",
+    "directory": "frontend"
+  },
+  "bugs": {
+    "url": "https://github.com/rushabh-ufo/weaklink/issues"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
