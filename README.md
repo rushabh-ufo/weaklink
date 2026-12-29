@@ -1,45 +1,132 @@
 # Weaklink
 
-Identifies AWS Lambda functions at high operational risk because of their
-dependencies on other AWS services, and explains why. For how it works
-today, start with [`docs/architecture.md`](docs/architecture.md). The
-original requirements and target design are in
-[`docs/design/`](docs/design/).
+**Find the weak links in your AWS Lambda functions.** Weaklink maps every
+function's triggers and downstream dependencies, flags missing retries, DLQs
+and timeouts, and gives each function an explainable 0–100 risk score, so
+you know which ones will break first when something they depend on fails.
 
-## This repository contains two independent applications
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
+
+> **Status: alpha (v0.1.0).** It works end to end and is well tested, but
+> expect rough edges and breaking changes before 1.0. Each deployment can
+> analyze only the AWS account it's deployed in. See
+> [Limitations](#limitations).
+
+<!-- TODO: add a dashboard screenshot here, e.g.
+![Weaklink dashboard](docs/images/dashboard.png) -->
+
+## What it finds
+
+- **Which functions are fragile, and why:** every score comes with the
+  factors behind it: error and throttle rates, fan-out, synchronous and
+  tightly coupled dependencies, unhealthy dependencies, missing DLQs and
+  retries, timeout headroom, and single points of failure. No black-box
+  scoring.
+- **Missing safety nets:** no DLQ or on-failure destination, no retry
+  configuration on event sources, no reserved concurrency, no SQS redrive,
+  no Step Functions retry or catch.
+- **Dependencies that are already struggling:** SQS backlogs, DynamoDB
+  throttling, API Gateway errors, failing downstream Lambdas.
+- **The blast radius:** an interactive graph of what triggers each function
+  and what it calls.
+
+## How it works
 
 ```
-React Frontend
-      │
-      │ HTTPS REST API
-      ▼
-Amazon API Gateway
-      │
-      ▼
-Node.js AWS Lambda Backend
+ Browser ──► API Gateway ──► API Lambdas ──► DynamoDB (results)
+ (dashboard)  (Cognito auth)       │
+                                   ▼  async
+                            Worker Lambda ──assumes──► read-only role ──► your Lambda,
+                                                                         CloudWatch, IAM,
+                                                                         SQS, SNS, ...
 ```
 
-**`backend/`** and **`frontend/`** are fully independent projects. Each has its
-own `package.json`, `tsconfig.json`, dependency tree, environment
-configuration, TypeScript models, test configuration, and build commands.
-There is **no shared code directory** and neither project imports from the
-other — the only thing connecting them is an HTTP contract, documented in
-[`docs/api-contract.md`](docs/api-contract.md), which each side implements
-with its own independently-defined models.
+You deploy Weaklink into your own AWS account with AWS SAM. It's
+single-tenant: no data leaves your account, and nothing calls home. The
+worker inspects your account through a read-only IAM role that can't change
+anything. More detail: [`docs/architecture.md`](docs/architecture.md).
 
-| | Backend | Frontend |
-|---|---|---|
-| Language | Node.js 22 + TypeScript | TypeScript |
-| Framework | AWS Lambda (via AWS SAM) | React + Vite |
-| Talks to AWS | Yes (Lambda, CloudWatch, DynamoDB, IAM, S3, SQS, SNS, EventBridge, API Gateway, Step Functions, Bedrock) | No — only calls the backend's REST API |
-| Build | `sam build` | `npm run build` → `frontend/dist/` |
-| Deploy | `sam deploy` → API Gateway + Lambda + DynamoDB + IAM roles | Upload `frontend/dist/` to an S3 bucket (not automated yet, not in `backend/template.yaml`) |
-| Tests | Jest | Vitest |
+## Quick start
 
-## What's implemented
+About 15 minutes. You need Node.js 22+, the
+[AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html),
+and AWS credentials that can create IAM roles.
 
-This is no longer a skeleton — the full analysis pipeline, both APIs, and the
-dashboard UI are built and tested end to end:
+**1. Deploy the backend** into your account:
+
+```bash
+git clone https://github.com/rushabh-ufo/weaklink.git
+cd weaklink/backend
+npm install
+npm run build
+sam deploy --guided --capabilities CAPABILITY_NAMED_IAM
+```
+
+The guided deploy asks for each setting. Keep the defaults except:
+- **`AdminEmail`**: your email. Cognito sends your temporary password there.
+- **`AllowedOrigin`**: keep `http://localhost:5173` to run the dashboard
+  locally.
+
+When it finishes, note the outputs `ApiUrl`, `CognitoDomain` and
+`CognitoClientId`.
+
+**2. Run the dashboard:**
+
+```bash
+cd ../frontend
+npm install
+cp .env.example .env
+```
+
+Edit `.env`:
+
+```
+VITE_API_BASE_URL=<ApiUrl, without the trailing slash>
+VITE_AUTH_MODE=cognito
+VITE_COGNITO_DOMAIN=<CognitoDomain>
+VITE_COGNITO_CLIENT_ID=<CognitoClientId>
+```
+
+```bash
+npm run dev
+```
+
+**3. Sign in and analyze.** Open **http://localhost:5173** (use
+`localhost`, not `127.0.0.1`). Sign in with your email and the temporary
+password, and set a new password. Then click **New analysis**:
+- tick **Demo mode** to see a sample of 10 functions straight away, or
+- enter your account ID and regions to analyze your real functions.
+
+The dashboard shows progress and loads the results when the analysis
+finishes.
+
+For other environments, parameters and the API-only `AWS_IAM` mode, see
+[`docs/deployment.md`](docs/deployment.md) and
+[`docs/authentication.md`](docs/authentication.md).
+
+## Cost
+
+Everything is pay-per-use, with nothing always-on: Lambda, API Gateway,
+DynamoDB on-demand, and Cognito. An idle deployment costs close to nothing.
+Each analysis adds Lambda run time and AWS API calls, mainly CloudWatch
+`GetMetricData`, which is priced per metric requested. So cost grows with
+the number of functions and regions you analyze. Check your bill after the
+first few runs.
+
+## Limitations
+
+- **One account per deployment.** Requests naming any other account ID are
+  rejected. Multi-account support is planned.
+- **Frontend hosting isn't automated.** Run the dashboard locally, or host
+  `frontend/dist/` yourself (for example S3 + CloudFront), and set
+  `AllowedOrigin` to that URL.
+- **Bedrock isn't wired in yet.** Recommendations come from the
+  deterministic template, so the tool is fully usable without Bedrock.
+- **No CSV/HTML export yet.** Results are available in the dashboard and as
+  JSON through the API.
+
+## Features in detail
 
 - **Discovery** — every Lambda function in an account/region, its full
   configuration, its inbound triggers (API Gateway, S3, SQS, SNS,
@@ -70,9 +157,9 @@ dashboard UI are built and tested end to end:
 - **REST API** — all 7 `/analysis*` endpoints, with filtering, validation,
   and consistent error responses. See [`docs/api-contract.md`](docs/api-contract.md).
 - **Dashboard UI** — summary cards, a sortable/filterable function table, an
-  interactive dependency graph (distinct node types per AWS service), and a
+  interactive dependency graph (distinct node types per AWS service), a
   Lambda Risk Detail page explaining exactly why a function scored the way
-  it did.
+  it did, and a **New analysis** form with live progress.
 - **Demo mode** — `options.demo: true` on `POST /analysis` runs the exact
   same risk engine and AI layer against a fixed, realistic 10-function
   synthetic dataset — no AWS account, credentials, or target Lambda
@@ -126,86 +213,35 @@ weaklink/
 └── .gitignore
 ```
 
-## Getting started
+## Development
 
-### Prerequisites
+The repository holds two independent applications, connected only by the
+HTTP contract in [`docs/api-contract.md`](docs/api-contract.md). Each has
+its own dependencies, models, tests and build:
 
-- Node.js 22.x
-- [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
-- Docker (used by `sam build`/`sam local` to emulate the Lambda execution environment)
-- An AWS account and credentials (`~/.aws/credentials`, environment
-  variables, or an assumed role) — needed to deploy the stack and for
-  DynamoDB persistence; **not** needed to run demo-mode analyses once the
-  stack is deployed, since demo mode's discovery/metrics are synthetic (only
-  the job record itself is still written to DynamoDB — see
-  [`docs/demo-mode.md`](docs/demo-mode.md))
+| | Backend | Frontend |
+|---|---|---|
+| Language | Node.js 22 + TypeScript | TypeScript |
+| Framework | AWS Lambda (via AWS SAM) | React + Vite |
+| Talks to AWS | Yes (Lambda, CloudWatch, DynamoDB, IAM, S3, SQS, SNS, EventBridge, API Gateway, Step Functions) | No, only the backend's REST API |
+| Build | `npm run build` (`sam build`) | `npm run build` → `frontend/dist/` |
+| Tests | Jest | Vitest |
 
-### 1. Deploy the backend once
-
-The fastest way to get a fully working system — API Gateway, DynamoDB table,
-IAM roles — is to deploy the stack to your own AWS account:
-
-```bash
-cd backend
-npm install
-npm run build          # sam build
-npm run deploy:dev      # sam deploy --config-env dev (first run: use deploy:guided instead)
-```
-
-Note the `ApiUrl` output at the end of the deploy — that's your backend's
-base URL.
-
-### 2. Run the frontend against it
-
-```bash
-cd frontend
-npm install
-cp .env.example .env
-# edit .env: VITE_API_BASE_URL=<the ApiUrl from step 1>
-npm run dev             # http://localhost:5173
-```
-
-### 3. Try it — with or without a real AWS Lambda estate
-
-Start a real analysis against the account/region you deployed into:
-
-```bash
-curl -X POST "<ApiUrl>/analysis" \
-  -H "Content-Type: application/json" \
-  -d '{"accountId": "<your-account-id>", "regions": ["us-east-1"]}'
-```
-
-Or start a demo analysis — no real Lambda functions needed:
-
-```bash
-curl -X POST "<ApiUrl>/analysis" \
-  -H "Content-Type: application/json" \
-  -d '{"options": {"demo": true}}'
-```
-
-Either way, poll `GET <ApiUrl>/analysis/<analysisId>` until `status` is
-`COMPLETED`, then open the frontend and enter the `accountId` from the
-response (or `123456789012`, the fixed demo account id, for a demo job) in
-the dashboard's account bar.
-
-### 4. Iterating on backend code locally (optional)
-
-`sam local start-api` runs the real handler code in a local Docker
-container — useful for fast iteration without redeploying — but it still
-needs a real DynamoDB table to read/write against (the analysis pipeline's
-persistence isn't mocked, even in demo mode). Point it at the table step 1
-already created:
+To iterate on backend code without redeploying, `sam local start-api` runs
+the handlers in Docker on http://127.0.0.1:3000. It doesn't enforce API
+auth, so run the frontend with `VITE_AUTH_MODE=none` against it. It still
+reads and writes the DynamoDB table of a deployed stack, even in demo mode.
 
 ```bash
 cd backend
-npm run validate        # sam validate --lint
-npm run build            # sam build (bundles each handler with esbuild)
-sam local start-api --parameter-overrides Stage=dev  # http://127.0.0.1:3000
+npm run build
+sam local start-api --parameter-overrides Stage=dev
 curl http://127.0.0.1:3000/health
 ```
 
-See [`backend/README.md`](backend/README.md) for the full local-dev
-reference (esbuild/SAM CLI PATH note, `sam local invoke`, project layout).
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full setup and the checks a
+pull request must pass, and [`backend/README.md`](backend/README.md) for more
+on local backend work.
 
 ## Testing
 

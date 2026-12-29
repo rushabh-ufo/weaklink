@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-First public release, planned as `0.1.0`.
+## [0.1.0] - 2026-12-29
+
+First public release. Alpha: expect breaking changes before 1.0.
 
 ### Added
 
@@ -58,4 +60,5 @@ First public release, planned as `0.1.0`.
 - A deployment rejects analyses for any account other than the one it can
   inspect, so results are never saved under the wrong account ID.
 
-[Unreleased]: https://github.com/rushabh-ufo/weaklink/commits/main
+[Unreleased]: https://github.com/rushabh-ufo/weaklink/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/rushabh-ufo/weaklink/releases/tag/v0.1.0
